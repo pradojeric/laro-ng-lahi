@@ -196,7 +196,7 @@ export function buildStreetBoxingScenery(scene: THREE.Scene): StreetBoxingScener
   scene.add(b1, b2);
   banderitas.push(b1, b2);
 
-  // Cheering barangay spectators lined up on the far/west/north sides (never blocking camera!)
+  // Cheering barangay spectators on the far (west), north and south sides; the camera sits east, so none block it
   const spectatorSpots: [number, number, number][] = [
     [-4.3, -3.2, Math.PI / 2],
     [-4.5, -1.1, Math.PI / 2],
@@ -205,7 +205,7 @@ export function buildStreetBoxingScenery(scene: THREE.Scene): StreetBoxingScener
     [-2.0, -6.1, 0],
     [0.0, -6.2, 0],
     [2.1, -6.0, 0],
-    [4.4, -3.4, -Math.PI / 2],
+    [2.2, 6.1, Math.PI],
   ];
 
   spectatorSpots.forEach(([x, z, facing], i) => {

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { startLoop } from './core/loop';
 import { InputDevice } from './core/input';
 import { IsometricCamera } from './core/isometric-camera';
+import { RigCamera } from './core/rig-camera';
 import { SceneManager } from './core/scene-manager';
 import { Hud } from './ui/hud';
 import { createHub } from './hub/hub-scene';
@@ -29,6 +30,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 app.appendChild(renderer.domElement);
 
 const camera = new IsometricCamera(window.innerWidth / window.innerHeight);
+const rigCamera = new RigCamera(window.innerWidth / window.innerHeight);
 const input = new InputDevice(renderer.domElement);
 
 function localStore(): Storage | null {
@@ -48,7 +50,7 @@ audio.setMusicVolume(initialSettings.musicVolume);
 audio.setSfxVolume(initialSettings.sfxVolume);
 
 const hud = new Hud(hudRoot);
-const manager = new SceneManager(hud, camera, GAME_FACTORIES, createHub, bests, audio);
+const manager = new SceneManager(hud, camera, rigCamera, GAME_FACTORIES, createHub, bests, audio);
 
 const uiClick = (): void => {
   audio.unlock();
@@ -152,13 +154,14 @@ mainMenu.open(false);
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   camera.resize(window.innerWidth / window.innerHeight);
+  rigCamera.resize(window.innerWidth / window.innerHeight);
 });
 
 startLoop(
-  (dt) => manager.fixedUpdate(dt, input.sample(camera.camera)),
+  (dt) => manager.fixedUpdate(dt, input.sample(manager.activeCamera)),
   (frameDt) => {
     manager.frame(frameDt, input);
-    renderer.render(manager.scene, camera.camera);
+    renderer.render(manager.scene, manager.activeCamera);
     input.endFrame();
   },
 );

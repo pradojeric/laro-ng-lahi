@@ -3,6 +3,7 @@ import type { GameId, GameResult, InputCommand, Role, Vec2 } from './types';
 import type { Hud } from '../ui/hud';
 import type { InputDevice } from './input';
 import type { IsometricCamera } from './isometric-camera';
+import type { CameraShot, RigCamera } from './rig-camera';
 import type { BestScores } from './best-scores';
 import type { AudioEngine } from './audio';
 import type { TuneName } from './tunes';
@@ -43,6 +44,11 @@ export interface GameScene {
   cameraFocus(): Vec2;
   /** Optional per-frame view size, for scenes whose camera zooms with the action. */
   cameraViewSize?(): number;
+  /**
+   * Optional: direct a perspective camera instead of the isometric one. Called every frame with the
+   * viewport aspect ratio; when present, cameraFocus and cameraViewSize are ignored.
+   */
+  cameraRig?(aspect: number): CameraShot;
   dispose(): void;
 }
 
@@ -75,6 +81,7 @@ export class SceneManager {
   constructor(
     private readonly hud: Hud,
     private readonly camera: IsometricCamera,
+    private readonly rig: RigCamera,
     private readonly games: Record<GameId, SceneFactory>,
     private readonly hub: SceneFactory,
     bests: BestScores,
@@ -86,7 +93,7 @@ export class SceneManager {
       bests,
       audio,
       fx: {
-        shake: (amount) => camera.addTrauma(amount),
+        shake: (amount) => (this.current.cameraRig ? rig.addTrauma(amount) : camera.addTrauma(amount)),
         hitStop: (seconds) => {
           this.freeze = Math.max(this.freeze, seconds);
         },
@@ -122,6 +129,11 @@ export class SceneManager {
 
   get scene(): THREE.Scene {
     return this.current.scene;
+  }
+
+  /** The camera the active scene is seen through. */
+  get activeCamera(): THREE.Camera {
+    return this.current.cameraRig ? this.rig.camera : this.camera.camera;
   }
 
   get isInHub(): boolean {
@@ -206,11 +218,16 @@ export class SceneManager {
     }
 
     this.current.frameUpdate(frameDt);
-    this.camera.follow(this.current.cameraFocus());
-    const zoom = this.current.cameraViewSize?.();
-    if (zoom !== undefined) this.camera.zoomTo(zoom);
-    this.camera.update(frameDt);
-    this.current.cutout?.update(this.camera.camera, frameDt);
+    if (this.current.cameraRig) {
+      this.rig.frame(this.current.cameraRig(this.rig.aspect));
+      this.rig.update(frameDt);
+    } else {
+      this.camera.follow(this.current.cameraFocus());
+      const zoom = this.current.cameraViewSize?.();
+      if (zoom !== undefined) this.camera.zoomTo(zoom);
+      this.camera.update(frameDt);
+    }
+    this.current.cutout?.update(this.activeCamera, frameDt);
   }
 
   private toggleMute(): void {
@@ -237,6 +254,7 @@ export class SceneManager {
     const s = factory(this.ctx, role);
     this.camera.setViewSize(s.viewSize);
     this.camera.follow(s.cameraFocus(), true);
+    if (s.cameraRig) this.rig.frame(s.cameraRig(this.rig.aspect), true);
     this.audio.setTune(s.tune);
     this.countdown = s.id === 'hub' ? -1 : 3;
     if (s.id !== 'hub') {

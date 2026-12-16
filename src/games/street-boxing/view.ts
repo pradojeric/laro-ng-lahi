@@ -136,10 +136,10 @@ function buildBoxerVisual(look: CharacterLook, gloveColor: number, isPlayer: boo
   }
   root.add(dizzyGroup);
 
-  // Overhead diegetic HP & Stamina bar (billboarded toward isometric camera)
+  // Overhead diegetic HP & Stamina bar, turned toward the broadcast camera on the ring's +x side
   const barGroup = new THREE.Group();
   barGroup.position.set(0, 1.92, 0);
-  barGroup.rotation.set(-Math.PI / 6, Math.PI / 4, 0);
+  barGroup.rotation.set(-0.12, Math.PI / 2, 0, 'YXZ');
 
   const bg = new THREE.Mesh(
     new THREE.PlaneGeometry(1.16, 0.22),

@@ -5,6 +5,7 @@ import { OcclusionCutout } from '../../entities/occlusion-cutout';
 import { starLine } from '../../ui/stars';
 import type { HudActionButton } from '../../ui/hud';
 import { BoxerBrain } from './ai';
+import { broadcastShot } from './camera';
 import { playStreetBoxingFeedback } from './feedback';
 import {
   PARRY_COOLDOWN,
@@ -310,6 +311,10 @@ export function createStreetBoxing(ctx: SceneContext, role: Role): GameScene {
     cameraFocus() {
       const midZ = (state.player.pos + state.opponent.pos) * 0.5;
       return { x: 0, z: midZ };
+    },
+
+    cameraRig(aspect) {
+      return broadcastShot(state, aspect);
     },
 
     dispose() {
