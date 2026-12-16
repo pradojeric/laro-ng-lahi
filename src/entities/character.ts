@@ -87,7 +87,14 @@ function buildLeg(skinMat: THREE.Material, soleMat: THREE.Material, strapMat: TH
   return pivot;
 }
 
-function buildArm(skinMat: THREE.Material, shirtMat: THREE.Material, side: -1 | 1): THREE.Group {
+interface ArmParts {
+  /** Default short forearm + mitten hand, hidden while the arm is stretched to a target. */
+  rest: THREE.Object3D[];
+  /** Unit-length forearm (spans y 0..-1) stretched toward a reach target. */
+  stretch: THREE.Mesh;
+}
+
+function buildArm(skinMat: THREE.Material, shirtMat: THREE.Material, side: -1 | 1): { pivot: THREE.Group; parts: ArmParts } {
   const pivot = new THREE.Group();
   pivot.position.set(side * 0.25, 0.65, 0);
   pivot.rotation.z = side * 0.24;
@@ -106,7 +113,13 @@ function buildArm(skinMat: THREE.Material, shirtMat: THREE.Material, side: -1 | 
   hand.scale.set(1, 0.92, 1.05);
   addAt(pivot, hand, 0, -0.255, 0.01);
 
-  return pivot;
+  const stretchGeo = new THREE.CylinderGeometry(0.058, 0.058, 1, 12);
+  stretchGeo.translate(0, -0.5, 0);
+  const stretch = makeMesh(stretchGeo, skinMat);
+  stretch.visible = false;
+  pivot.add(stretch);
+
+  return { pivot, parts: { rest: [arm, hand], stretch } };
 }
 
 function buildHair(hairMat: THREE.Material, style: HairStyle, hasCap: boolean): THREE.Group {
@@ -253,6 +266,9 @@ const SPIN_CENTER_Y = 0.65;
  * a bouncy chibi walk/sprint cycle, crouch, carrying, guard stance, counting,
  * and one-shot action clips (roll, dodge slide, throw, pickup, lunge, startle, celebrate, recoil).
  */
+const _reachTmp = new THREE.Vector3();
+const _down = new THREE.Vector3(0, -1, 0);
+
 export class CharacterRig {
   readonly group = new THREE.Group();
   /** Attach point on the character's right hand (e.g. held tsinelas in Tumbang Preso). */
@@ -267,6 +283,7 @@ export class CharacterRig {
   private readonly headGroup = new THREE.Group();
   private readonly legs: THREE.Group[];
   private readonly arms: THREE.Group[];
+  private readonly armParts: ArmParts[];
   private readonly eyeMeshes: THREE.Mesh[] = [];
   private readonly shineMeshes: THREE.Mesh[] = [];
   private readonly browMeshes: THREE.Mesh[] = [];
@@ -357,7 +374,9 @@ export class CharacterRig {
     addAt(this.torsoGroup, neck, 0, 0.77, 0);
 
     // Arms with t-shirt sleeves (arms[0] at -x is right arm when facing +z).
-    this.arms = [buildArm(skinMat, shirtMat, -1), buildArm(skinMat, shirtMat, 1)];
+    const builtArms = [buildArm(skinMat, shirtMat, -1), buildArm(skinMat, shirtMat, 1)];
+    this.arms = builtArms.map((a) => a.pivot);
+    this.armParts = builtArms.map((a) => a.parts);
     this.torsoGroup.add(...this.arms);
 
     // Hand slot on right hand + carry anchor between raised hands.
@@ -928,5 +947,33 @@ export class CharacterRig {
 
     this.group.position.set(pos.x, 0, pos.z);
     this.last = { x: pos.x, z: pos.z };
+  }
+
+  /**
+   * Point each arm (0 = the -x side, 1 = the +x side) at a world-space target and stretch the forearm
+   * so it ends `gap` short of it, hiding the mitten hands (e.g. so boxing gloves replace them).
+   * Call after place() every frame; pass null to restore the normal arms.
+   */
+  reachArmsTo(targets: readonly [THREE.Vector3, THREE.Vector3] | null, gap = 0): void {
+    for (let i = 0; i < this.arms.length; i++) {
+      const arm = this.arms[i];
+      const parts = this.armParts[i];
+      const target = targets?.[i];
+      for (const m of parts.rest) m.visible = !target;
+      parts.stretch.visible = !!target;
+      if (!target || !arm.parent) continue;
+
+      arm.parent.updateWorldMatrix(true, false);
+      const dir = arm.parent.worldToLocal(_reachTmp.copy(target)).sub(arm.position);
+      const len = dir.length();
+      if (len < 1e-4) continue;
+      arm.quaternion.setFromUnitVectors(_down, dir.divideScalar(len));
+      parts.stretch.scale.set(1, Math.max(0.05, len - gap), 1);
+    }
+  }
+
+  /** World-space shoulder position of arm `index` (0 = the -x side, 1 = the +x side). */
+  shoulderWorldPosition(index: 0 | 1, out: THREE.Vector3): THREE.Vector3 {
+    return this.arms[index].getWorldPosition(out);
   }
 }

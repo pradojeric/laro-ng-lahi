@@ -69,6 +69,31 @@ function makeGlove(mat: THREE.MeshStandardMaterial): THREE.Group {
   return g;
 }
 
+/** How far the stretched forearm stops short of the glove center, so it ends inside the wrist cuff. */
+const GLOVE_WRIST_GAP = 0.13;
+const _leftGloveWorld = new THREE.Vector3();
+const _rightGloveWorld = new THREE.Vector3();
+const _shoulderWorld = new THREE.Vector3();
+const _aimWorld = new THREE.Vector3();
+
+/** The rig's arms reach to the gloves (hiding its bare hands) and each glove's cuff turns toward its shoulder. */
+function attachArmsToGloves(v: BoxerVisual): void {
+  v.leftGlove.getWorldPosition(_leftGloveWorld);
+  v.rightGlove.getWorldPosition(_rightGloveWorld);
+  // Rig arm 0 sits on local -x, matching the left glove; arm 1 on +x matches the right glove.
+  v.rig.reachArmsTo([_leftGloveWorld, _rightGloveWorld], GLOVE_WRIST_GAP);
+
+  const pairs: [THREE.Group, THREE.Vector3, 0 | 1][] = [
+    [v.leftGlove, _leftGloveWorld, 0],
+    [v.rightGlove, _rightGloveWorld, 1],
+  ];
+  for (const [glove, gloveWorld, armIndex] of pairs) {
+    v.rig.shoulderWorldPosition(armIndex, _shoulderWorld);
+    // Object3D.lookAt aims local +z at the point; the cuff sits on -z, so aim away from the shoulder.
+    glove.lookAt(_aimWorld.copy(gloveWorld).multiplyScalar(2).sub(_shoulderWorld));
+  }
+}
+
 function buildBoxerVisual(look: CharacterLook, gloveColor: number, isPlayer: boolean): BoxerVisual {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
@@ -395,6 +420,7 @@ export class StreetBoxingView {
 
     v.leftGlove.position.set(leftPos[0], leftPos[1], leftPos[2]);
     v.rightGlove.position.set(rightPos[0], rightPos[1], rightPos[2]);
+    attachArmsToGloves(v);
 
     v.leftGloveMat.emissive.setHex(leftColor);
     v.leftGloveMat.emissiveIntensity = leftGlow;
