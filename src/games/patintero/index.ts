@@ -129,7 +129,7 @@ export function createPatintero(ctx: SceneContext, role: Role): GameScene {
       const inputs: Record<string, InputCommand> = {};
       if (control) controlled = control.update(state);
       inputs[RUNNER_ID] = runner ? runner.think(state, dt) : input;
-      for (const b of brains) inputs[b.guardId] = b.guardId === controlled ? guardInput(input) : b.think(state, dt);
+      for (const b of brains) inputs[b.guardId] = b.guardId === controlled ? guardInput(input) : b.think(state, dt, controlled);
       for (const e of stepPatintero(state, inputs, dt)) feedback(e);
       const me = controlled ? state.guards.find((g) => g.id === controlled)?.pos : state.runner;
       if (me) steps.update(me);

@@ -35,7 +35,7 @@ export const IDLE_INPUT: Readonly<InputCommand> = Object.freeze({
   dodge: false,
 });
 
-export type GameId = 'patintero' | 'tumbang-preso' | 'taguan' | 'agawan-base' | 'sipa';
+export type GameId = 'patintero' | 'tumbang-preso' | 'taguan' | 'agawan-base' | 'sipa' | 'sipa-ball' | 'dodge-ball' | 'street-boxing';
 
 /**
  * Which mode the player picks: the game's usual role, the "it" (guard, taya, seeker),

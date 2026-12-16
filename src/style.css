@@ -333,6 +333,140 @@ html[data-reduced-motion="true"] .title-screen .title-start {
   display: none;
 }
 
+.hud-actions {
+  position: absolute;
+  bottom: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.hud-actions.show {
+  display: flex;
+}
+
+.hud-action-btn {
+  --action-accent: #ff6b35;
+  position: relative;
+  min-width: 132px;
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-family: var(--font-display);
+  color: #2b1d0e;
+  background: #fff8e8;
+  border: 3px solid #2b1d0e;
+  border-top: 6px solid var(--action-accent);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 #2b1d0e;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.1s ease;
+}
+
+.hud-action-btn:hover:not(:disabled) {
+  background: #fff1cc;
+  transform: translate(-1px, -2px);
+  box-shadow: 5px 6px 0 #2b1d0e;
+}
+
+.hud-action-btn:active:not(:disabled),
+.hud-action-btn.active {
+  background: #ffd23f;
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #2b1d0e;
+}
+
+.hud-action-btn.cooling:not(.active) {
+  background: #efe4cc;
+}
+
+.hud-action-btn.disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  box-shadow: 2px 2px 0 #2b1d0e;
+}
+
+.hud-action-btn:focus-visible {
+  outline: 3px solid #3d8bff;
+  outline-offset: 2px;
+}
+
+.hud-action-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hud-action-label {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.hud-action-key {
+  padding: 2px 7px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff8e8;
+  background: #2b1d0e;
+  border-radius: 6px;
+}
+
+.hud-action-hint {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  color: #5c4738;
+  line-height: 1.15;
+}
+
+.hud-action-cd {
+  width: 100%;
+  height: 6px;
+  margin-top: 2px;
+  background: #e2d4b7;
+  border: 1.5px solid #2b1d0e;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.hud-action-cd-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--action-accent);
+  transform-origin: left center;
+}
+
+@media (max-width: 640px) {
+  .hud-actions {
+    gap: 8px;
+    bottom: 48px;
+  }
+
+  .hud-action-btn {
+    min-width: 104px;
+    padding: 8px 10px 10px;
+  }
+
+  .hud-action-label {
+    font-size: 14px;
+  }
+
+  .hud-action-hint {
+    display: none;
+  }
+}
+
 .hud-stamina {
   position: absolute;
   left: 16px;
@@ -452,17 +586,142 @@ html[data-reduced-motion="true"] .title-screen .title-start {
   font-size: 16px;
 }
 
+.hud-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
 .hud-button {
   margin-top: 16px;
   padding: 10px 18px;
   font: inherit;
   font-weight: 700;
+  color: #2b1d0e;
   background: #ffd23f;
   border: 3px solid #2b1d0e;
   border-radius: 10px;
   cursor: pointer;
 }
 
+.hud-result-actions .hud-button {
+  margin-top: 0;
+}
+
 .hud-button:hover {
   background: #ffe27a;
+}
+
+.hud-button-secondary {
+  background: #f3e6cc;
+}
+
+.hud-button-secondary:hover {
+  background: #faefd8;
+}
+
+/* Enlarged barangay hub minimap & off-screen game pad markers */
+#hud.menu-active .hub-minimap,
+#hud.menu-active .hub-edge-markers {
+  display: none;
+}
+
+.hub-minimap {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  padding: 8px;
+  background: rgba(255, 248, 232, 0.94);
+  border: 3px solid #2b1d0e;
+  border-radius: 12px;
+  box-shadow: 4px 4px 0 #2b1d0e;
+  pointer-events: auto;
+}
+
+.hub-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #2b1d0e;
+}
+
+.hub-minimap.collapsed .hub-minimap-header {
+  margin-bottom: 0;
+}
+
+.hub-minimap.collapsed .hub-minimap-canvas {
+  display: none;
+}
+
+.hub-minimap-toggle {
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  color: #2b1d0e;
+  background: #ffd23f;
+  border: 2px solid #2b1d0e;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.hub-minimap-toggle:hover {
+  background: #ffe27a;
+}
+
+.hub-minimap-canvas {
+  display: block;
+  border-radius: 6px;
+  background: #e8dcc0;
+}
+
+.hub-edge-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.hub-edge-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  background: rgba(255, 248, 232, 0.92);
+  border: 2px solid #2b1d0e;
+  border-radius: 999px;
+  box-shadow: 2px 2px 0 #2b1d0e;
+  font-size: 12px;
+  font-weight: 800;
+  color: #2b1d0e;
+  white-space: nowrap;
+}
+
+.hub-edge-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #2b1d0e;
+  flex-shrink: 0;
+}
+
+.hub-edge-arrow {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1;
+}
+
+@media (max-width: 1100px) {
+  .hub-minimap {
+    bottom: 64px;
+  }
 }

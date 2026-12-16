@@ -21,7 +21,7 @@ function playRound(seed: number, idle: boolean): PatinteroState {
   while (!s.over) {
     const mine = control.update(s);
     const inputs: Record<string, InputCommand> = { [RUNNER_ID]: runner.think(s, DT) };
-    for (const b of guards) inputs[b.guardId] = idle && b.guardId === mine ? IDLE_INPUT : b.think(s, DT);
+    for (const b of guards) inputs[b.guardId] = idle && b.guardId === mine ? IDLE_INPUT : b.think(s, DT, mine);
     stepPatintero(s, inputs, DT);
   }
   return s;
@@ -52,9 +52,73 @@ describe('RunnerBrain', () => {
     expect(s.runner.z).toBeGreaterThan(COURT.endZ);
   });
 
-  it('feints and dodges more at higher levels', () => {
+  it('feints, dodges, and reads momentum more at higher levels', () => {
     expect(runnerSkillFor(MAX_LEVEL).feintChance).toBeGreaterThan(runnerSkillFor(0).feintChance);
+    expect(runnerSkillFor(MAX_LEVEL).doubleFeintChance).toBeGreaterThan(runnerSkillFor(0).doubleFeintChance);
+    expect(runnerSkillFor(MAX_LEVEL).momentumRead).toBeGreaterThan(runnerSkillFor(0).momentumRead);
+    expect(runnerSkillFor(MAX_LEVEL).lookahead).toBeGreaterThan(runnerSkillFor(0).lookahead);
     expect(runnerSkillFor(MAX_LEVEL).reaction).toBeLessThan(runnerSkillFor(0).reaction);
+  });
+
+  it('retreats instead of freezing when blocked at a line with dodge on cooldown', () => {
+    const s = createPatinteroState('guard');
+    s.level = MAX_LEVEL;
+    const line = s.guards[0];
+    // Open lane initially so runner enters break mode.
+    line.pos.x = -2.4;
+    s.runner = { x: 2.0, z: line.lineZ - 1.6 };
+    const brain = new RunnerBrain(lcg(7));
+    for (let i = 0; i < 12; i++) brain.think(s, DT);
+
+    // Guard suddenly closes in front of the runner while dodge is on cooldown.
+    line.pos.x = 2.0;
+    s.runner = { x: 2.0, z: line.lineZ - 0.9 };
+    s.dodge.cooldown = 1;
+    let retreated = false;
+    for (let i = 0; i < 20; i++) {
+      const cmd = brain.think(s, DT);
+      if (cmd.move.z < -0.2) retreated = true;
+    }
+    expect(retreated).toBe(true);
+  });
+
+  it('steers away from a guard sliding rapidly toward one side', () => {
+    const s = createPatinteroState('guard');
+    s.level = MAX_LEVEL;
+    const line = s.guards[0];
+    const pat = s.guards.find((g) => g.kind === 'center')!;
+    pat.pos.z = COURT.endZ; // out of the way
+    s.runner = { x: 0, z: line.lineZ - 3.2 };
+    line.pos.x = -0.5;
+    const brain = new RunnerBrain(lcg(1));
+    let lastMoveX = 0;
+    for (let i = 0; i < 25; i++) {
+      line.pos.x += 4.2 * DT; // sliding hard toward +x
+      lastMoveX = brain.think(s, DT).move.x;
+    }
+    expect(lastMoveX).toBeLessThan(0);
+  });
+
+  it('avoids the center lane when the patotot is close in z', () => {
+    const s = createPatinteroState('guard');
+    const line = s.guards[0];
+    const pat = s.guards.find((g) => g.kind === 'center')!;
+    line.pos.x = 2.4;
+    pat.pos.z = line.lineZ - 1.5;
+    s.runner = { x: 0.2, z: line.lineZ - 1.5 };
+    const brain = new RunnerBrain(lcg(2));
+    let lastMoveX = 0;
+    for (let i = 0; i < 20; i++) lastMoveX = brain.think(s, DT).move.x;
+    expect(Math.abs(lastMoveX)).toBeGreaterThan(0.2);
+  });
+
+  it('conserves stamina when running low instead of sprinting into exhaustion', () => {
+    const s = createPatinteroState('guard');
+    s.guards = [];
+    s.stamina.value = 0.1;
+    const brain = new RunnerBrain(lcg(1));
+    const cmd = brain.think(s, DT);
+    expect(cmd.sprint).toBe(false);
   });
 });
 

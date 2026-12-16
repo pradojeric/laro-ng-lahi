@@ -8,6 +8,29 @@ export interface PromptChoice {
   onPick: () => void;
 }
 
+/** A tactile on-screen action button with hotkey badge and cooldown bar. */
+export interface HudActionButton {
+  id: string;
+  label: string;
+  hint?: string;
+  keyLabel: string;
+  accent?: string;
+  /** 0 = ready, 1 = full cooldown remaining. */
+  cooldown: number;
+  active: boolean;
+  disabled: boolean;
+  onTrigger: () => void;
+  /** Optional release handler for holdable actions (e.g. Guard). */
+  onRelease?: () => void;
+}
+
+interface ActionButtonNodes {
+  button: HTMLButtonElement;
+  cooldownFill: HTMLElement;
+  onTrigger: () => void;
+  onRelease?: () => void;
+}
+
 export interface BestInfo {
   /** Best before this result was recorded. */
   previous: Best | null;
@@ -43,6 +66,9 @@ export class Hud {
   private readonly muteButton: HTMLButtonElement;
   private readonly staminaEl: HTMLElement;
   private readonly staminaFill: HTMLElement;
+  private readonly actionsEl: HTMLElement;
+  private actionKey: string | null = null;
+  private actionNodes: ActionButtonNodes[] = [];
   private onMenuClick: (() => void) | null = null;
   private onMuteClick: (() => void) | null = null;
   private onMuteChange: ((muted: boolean) => void) | null = null;
@@ -50,7 +76,9 @@ export class Hud {
   private readonly resultStars: HTMLElement;
   private readonly resultBest: HTMLElement;
   private readonly resultLines: HTMLElement;
+  private readonly restartButton: HTMLButtonElement;
   private onClose: (() => void) | null = null;
+  private onRestart: (() => void) | null = null;
   private toastTimer = 0;
   private statusKey: string | null = null;
   private promptKey: string | null = null;
@@ -68,6 +96,7 @@ export class Hud {
     this.staminaEl = el('div', 'hud-stamina', root);
     el('span', 'hud-stamina-label', this.staminaEl).textContent = 'Sprint';
     this.staminaFill = el('div', 'hud-stamina-fill', el('div', 'hud-stamina-track', this.staminaEl));
+    this.actionsEl = el('div', 'hud-actions', root);
     const topActions = el('div', 'hud-top-actions', root);
     this.menuButton = el('button', 'hud-menu-btn', topActions) as HTMLButtonElement;
     this.menuButton.type = 'button';
@@ -84,7 +113,13 @@ export class Hud {
     this.resultStars = el('div', 'hud-result-stars', card);
     this.resultLines = el('div', 'hud-result-lines', card);
     this.resultBest = el('div', 'hud-result-best', card);
-    const button = el('button', 'hud-button', card);
+    const resultActions = el('div', 'hud-result-actions', card);
+    this.restartButton = el('button', 'hud-button', resultActions) as HTMLButtonElement;
+    this.restartButton.type = 'button';
+    this.restartButton.textContent = 'Play Again (R)';
+    this.restartButton.addEventListener('click', () => this.restartResult());
+    const button = el('button', 'hud-button hud-button-secondary', resultActions) as HTMLButtonElement;
+    button.type = 'button';
     button.textContent = 'Back to the barangay (E)';
     button.addEventListener('click', () => this.closeResult());
     this.reset();
@@ -101,6 +136,7 @@ export class Hud {
     this.setHelp('');
     this.setCountdown(null);
     this.setStamina(null);
+    this.setActionButtons(null);
     this.status.classList.remove('urgent');
     this.toastEl.classList.remove('show');
     this.result.classList.remove('show');
@@ -196,6 +232,70 @@ export class Hud {
     });
   }
 
+  /** On-screen action buttons with key hints and cooldown fill; null hides the bar. */
+  setActionButtons(buttons: HudActionButton[] | null): void {
+    if (!buttons || buttons.length === 0) {
+      this.actionsEl.classList.remove('show');
+      if (this.actionKey !== null) {
+        this.actionKey = null;
+        this.actionNodes = [];
+        this.actionsEl.replaceChildren();
+      }
+      return;
+    }
+    this.actionsEl.classList.add('show');
+    const key = buttons.map((b) => `${b.id}|${b.label}|${b.keyLabel}|${b.hint ?? ''}|${b.accent ?? ''}`).join('\n');
+    if (key !== this.actionKey) {
+      this.actionKey = key;
+      this.actionNodes = [];
+      this.actionsEl.replaceChildren();
+      buttons.forEach((b, i) => {
+        const btn = el('button', 'hud-action-btn', this.actionsEl) as HTMLButtonElement;
+        btn.type = 'button';
+        btn.dataset.actionId = b.id;
+        if (b.accent) btn.style.setProperty('--action-accent', b.accent);
+        const top = el('span', 'hud-action-top', btn);
+        el('span', 'hud-action-label', top).textContent = b.label;
+        el('kbd', 'hud-action-key', top).textContent = b.keyLabel;
+        if (b.hint) el('span', 'hud-action-hint', btn).textContent = b.hint;
+        const bar = el('span', 'hud-action-cd', btn);
+        const fill = el('span', 'hud-action-cd-fill', bar);
+        btn.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+          e.preventDefault();
+          e.stopPropagation();
+          this.actionNodes[i]?.onTrigger();
+        });
+        const release = (): void => {
+          this.actionNodes[i]?.onRelease?.();
+        };
+        btn.addEventListener('pointerup', release);
+        btn.addEventListener('pointercancel', release);
+        btn.addEventListener('pointerleave', release);
+        btn.addEventListener('click', (e) => {
+          if (e.detail !== 0) return; // pointerdown already handled mouse/touch
+          e.stopPropagation();
+          this.actionNodes[i]?.onTrigger();
+          this.actionNodes[i]?.onRelease?.();
+        });
+        this.actionNodes.push({ button: btn, cooldownFill: fill, onTrigger: b.onTrigger, onRelease: b.onRelease });
+      });
+    }
+    for (let i = 0; i < buttons.length; i += 1) {
+      const b = buttons[i];
+      const node = this.actionNodes[i];
+      if (!node) continue;
+      node.onTrigger = b.onTrigger;
+      node.onRelease = b.onRelease;
+      const cd = Math.max(0, Math.min(1, b.cooldown));
+      node.cooldownFill.style.transform = `scaleX(${cd.toFixed(3)})`;
+      node.button.classList.toggle('active', b.active);
+      node.button.classList.toggle('cooling', cd > 0.01);
+      node.button.classList.toggle('disabled', b.disabled);
+      node.button.disabled = b.disabled;
+    }
+  }
+
   setHelp(text: string): void {
     this.help.textContent = text;
   }
@@ -207,7 +307,7 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), 1300);
   }
 
-  showResult(result: GameResult, best: BestInfo, onClose: () => void): void {
+  showResult(result: GameResult, best: BestInfo, onClose: () => void, onRestart?: () => void): void {
     this.resultTitle.textContent = result.headline;
     this.resultTitle.className = result.won ? 'won' : 'lost';
     this.resultStars.textContent = starLine(result.stars);
@@ -221,14 +321,26 @@ export class Hud {
       this.resultBest.textContent = `Best: ${best.previous?.score ?? 0} ${starLine(best.previous?.stars ?? 0)}`;
       this.resultBest.className = 'hud-result-best';
     }
+    this.restartButton.style.display = onRestart ? '' : 'none';
     this.result.classList.add('show');
     this.onClose = onClose;
+    this.onRestart = onRestart ?? null;
   }
 
   closeResult(): void {
     const cb = this.onClose;
     if (!cb) return;
     this.onClose = null;
+    this.onRestart = null;
+    this.result.classList.remove('show');
+    cb();
+  }
+
+  restartResult(): void {
+    const cb = this.onRestart;
+    if (!cb) return;
+    this.onClose = null;
+    this.onRestart = null;
     this.result.classList.remove('show');
     cb();
   }

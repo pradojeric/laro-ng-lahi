@@ -387,7 +387,7 @@ export class MenuModals {
 
     const about = el('p', '', box);
     about.textContent =
-      'A playable tribute to traditional Filipino street games — Patintero, Tumbang Preso, Taguan, Agawan Base, and Sipa — brought together in a lively 3D barangay plaza.';
+      'A playable tribute to traditional Filipino street games — Patintero, Tumbang Preso, Taguan, Agawan Base, Sipa, and Sipa Ball — brought together in a lively 3D barangay plaza.';
 
     const list = el('ul', 'credits-list', box);
     const items = [

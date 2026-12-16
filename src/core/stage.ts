@@ -128,7 +128,8 @@ export function createStage({
   scene.add(new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, preset.hemiIntensity));
 
   const sun = new THREE.DirectionalLight(preset.sunColor, preset.sunIntensity);
-  sun.position.set(preset.sunPos[0], preset.sunPos[1], preset.sunPos[2]);
+  const sunScale = Math.max(1, size / 18);
+  sun.position.set(preset.sunPos[0] * sunScale, preset.sunPos[1] * sunScale, preset.sunPos[2] * sunScale);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const cam = sun.shadow.camera;
@@ -138,7 +139,7 @@ export function createStage({
   cam.top = extent;
   cam.bottom = -extent;
   cam.near = 1;
-  cam.far = 90;
+  cam.far = Math.max(90, Math.hypot(sun.position.x, sun.position.y, sun.position.z) + extent * 2);
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);

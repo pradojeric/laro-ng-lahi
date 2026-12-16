@@ -23,6 +23,8 @@ export interface SceneContext {
   fx: Fx;
   /** True if any of the keys was pressed this frame; consumes the press. Read it in frameUpdate. */
   pressed(...codes: string[]): boolean;
+  /** True if any of the keys is currently held down. */
+  held(...codes: string[]): boolean;
   enterGame(id: GameId, role: Role): void;
   finishGame(result: GameResult): void;
 }
@@ -90,6 +92,7 @@ export class SceneManager {
         },
       },
       pressed: (...codes) => (this.menuOpen || this.pauseOpen ? false : this.keys?.consumePressed(...codes) ?? false),
+      held: (...codes) => (this.menuOpen || this.pauseOpen ? false : this.keys?.isHeld(...codes) ?? false),
       enterGame: (id, role) => {
         this.pending = { factory: this.games[id], role };
       },
@@ -102,9 +105,16 @@ export class SceneManager {
         audio.setTune(null);
         audio.play(result.won ? 'win' : 'lose');
         if (result.won) hud.flash('gold');
-        hud.showResult(result, { previous, isNewBest }, () => {
-          this.pending = { factory: this.hub, role: 'standard' };
-        });
+        hud.showResult(
+          result,
+          { previous, isNewBest },
+          () => {
+            this.pending = { factory: this.hub, role: 'standard' };
+          },
+          () => {
+            this.pending = { factory: this.games[result.gameId], role: result.role };
+          },
+        );
       },
     };
     this.current = this.build(hub, 'standard');
@@ -177,7 +187,10 @@ export class SceneManager {
     if (this.menuOpen) {
       // Main menu or its sub-modals handle Escape while open.
     } else if (this.hud.resultOpen) {
-      if (this.resultGuard === 0 && input.consumePressed('Enter', 'KeyE', 'Space', 'Escape')) this.hud.closeResult();
+      if (this.resultGuard === 0) {
+        if (input.consumePressed('KeyR')) this.hud.restartResult();
+        else if (input.consumePressed('Enter', 'KeyE', 'Space', 'Escape')) this.hud.closeResult();
+      }
     } else if (input.consumePressed('Escape')) {
       if (this.current.id !== 'hub') this.togglePause();
       else this.callbacks.onMenuRequest?.();

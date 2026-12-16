@@ -42,7 +42,7 @@ export const GAME_CATALOG: Record<GameId, GameInfo> = {
     title: 'Agawan Base',
     color: 0xe63946,
     roles: {
-      standard: { label: '3v3', blurb: 'Raid the enemy base, tag raiders near yours, and rescue captured teammates in 3v3.' },
+      standard: { label: '3v3', blurb: 'Grab the enemy flag and run it back to your base, tag raiders near yours, and rescue captured teammates in 3v3.' },
       it: { label: '5v5', blurb: 'Same rules on a wider street with five per side. More raiders, more rescues, more chaos.' },
     },
   },
@@ -53,6 +53,30 @@ export const GAME_CATALOG: Record<GameId, GameInfo> = {
       standard: { label: 'Freestyle', blurb: 'Keep the sipa airborne with timed kicks and build a streak as the wind picks up.' },
       it: { label: '1v1 Duel', blurb: 'Pass the sipa up and down the kalye. Drop it on your turn and your rival scores.' },
       rumble: { label: 'Royal Rumble', blurb: 'Six players on the barangay court. Drop it on your turn and you\'re out. Last one standing wins.' },
+    },
+  },
+  'sipa-ball': {
+    title: 'Sipa Ball',
+    color: 0x52b788,
+    roles: {
+      standard: { label: '5v5 Match', blurb: 'Full 5v5 street kickball. Kick, run bases, catch flies, force out, or peg runners across 3 innings.' },
+      it: { label: 'Kick Derby', blurb: 'Blast pitched rubber balls past the barangay fence. Chain home runs for streak multipliers before 10 outs.' },
+    },
+  },
+  'dodge-ball': {
+    title: 'Dodge Ball',
+    color: 0xff6b35,
+    roles: {
+      standard: { label: 'Dodger', blurb: 'Classic Batuhang Bola. Duck high throws, jump low skimmers, and dash past fastballs to survive 60s with 3 lives.' },
+      it: { label: 'Thrower', blurb: 'Team up with the opposite thrower using High, Low, and Fastball throws to eliminate all dodgers before time runs out.' },
+    },
+  },
+  'street-boxing': {
+    title: 'Street Boxing',
+    color: 0xd62828,
+    roles: {
+      standard: { label: '1v1 Bout', blurb: '3-round Boksing sa Kanto. Control range, slip punches, parry for counters, and win by KO or decision.' },
+      it: { label: 'Barangay Gauntlet', blurb: 'Climb through 4 escalating street challengers in single-round KO bouts to claim the barangay belt.' },
     },
   },
 };

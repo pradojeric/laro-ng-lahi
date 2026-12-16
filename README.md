@@ -1,6 +1,6 @@
 # Laro ng Lahi
 
-A 3D isometric browser collection of traditional Filipino street games (*larong kalye*) built with TypeScript, Three.js, and Vite. Explore a walkable 3D barangay plaza hub and jump into five classic games across eleven playable modes — all with procedurally built low-poly visuals and live Web Audio API fiesta music and sound effects.
+A 3D isometric browser collection of traditional Filipino street games (*larong kalye*) built with TypeScript, Three.js, and Vite. Explore a walkable 3D barangay plaza hub and jump into eight classic games across seventeen playable modes — all with procedurally built low-poly visuals and live Web Audio API fiesta music and sound effects.
 
 ## Games & Modes
 
@@ -9,8 +9,11 @@ A 3D isometric browser collection of traditional Filipino street games (*larong 
 | **Patintero** | Runner · Guard | Slip past the guards on the chalk lines to reach the far end and return home, or play as the guard and tag the runner. |
 | **Tumbang Preso** | Thrower · Taya | Knock the tin can down with your *tsinelas* and retrieve it before getting tagged, or guard the can as the *taya*. |
 | **Taguan** | Hider · Seeker | Hide around the barangay while the seeker counts and race back to base, or hunt down the hider as the seeker. |
-| **Agawan Base** | 3v3 · 5v5 | Raid the rival base, tag opposing raiders near yours, and rescue captured teammates on a 3v3 or wider 5v5 street. |
+| **Agawan Base** | 3v3 · 5v5 | Grab the rival flag and carry it back to your base, tag opposing raiders near yours, and rescue captured teammates on a 3v3 or wider 5v5 street. |
 | **Sipa** | Freestyle · 1v1 Duel · Royal Rumble | Keep the *sipa* airborne with timed kicks as the wind picks up, face a rival in a 1v1 kalye duel, or outlast 5 others in a 6-player Royal Rumble. |
+| **Sipa Ball** | 5v5 Match · Kick Derby | Play 5v5 Filipino street kickball (*sipa-bola*) with fly catches, force-outs, and pegging (*tama*), or blast home runs past the barangay fence in Kick Derby. |
+| **Dodge Ball** | Dodger · Thrower | Classic *Batuhang Bola* with three action buttons: Duck, Jump, and Dash to survive 60s with 3 lives, or throw High, Low, and Fastball shots to eliminate all dodgers. |
+| **Street Boxing** | 1v1 Bout · Barangay Gauntlet | *Boksing sa Kanto* facing your opponent on a 1D street ring: step in/out (`W`/`S`), slip punches (`A`/`D`), and throw Jab (`J`/`1`), Straight (`K`/`2`), or Guard/Parry (`L`/`Space`/`3`; tap to parry, hold to guard). Punch during a slip for a **Hook**, hold Guard + `K` for an **Uppercut**, chain punches into combos, and mash to beat the 10-count after a knockdown. The Gauntlet offers a perk between bouts. |
 
 ## Features
 
@@ -73,6 +76,9 @@ src/
     taguan/          # Simulation, map, AI, 3D view, scenery, and tests
     agawan-base/     # Simulation, AI, 3D view, scenery, and tests
     sipa/            # Freestyle, 1v1 Duel, and Royal Rumble (rumble/)
+    sipa-ball/       # 5v5 street kickball Match and Kick Derby arcade mode
+    dodge-ball/      # Classic Batuhang Bola (Dodger & Thrower modes with 3 action buttons)
+    street-boxing/   # Boksing sa Kanto (1v1 Bout & 4-challenger Barangay Gauntlet)
 docs/
   plans/             # Design and feature implementation plans
 ```

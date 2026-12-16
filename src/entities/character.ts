@@ -294,6 +294,7 @@ export class CharacterRig {
   private guarding = false;
   private counting = false;
   private ghost = false;
+  private expressionOverride: Expression | null = null;
   private action: ActiveAction | null = null;
 
   constructor(look: CharacterLook) {
@@ -518,6 +519,11 @@ export class CharacterRig {
     this.startAction('celebrate', 0.54);
   }
 
+  /** Optional explicit facial expression override (pass null to return to automatic expressions). */
+  setExpression(expr: Expression | null): void {
+    this.expressionOverride = expr;
+  }
+
   /** Brief stumble/knockback recoil when tagged. */
   recoil(): void {
     this.startAction('recoil', 0.32);
@@ -547,8 +553,10 @@ export class CharacterRig {
     this.blinkT = Math.max(0, this.blinkT - dt);
     const blinking = this.blinkT > 0;
 
-    let expr: Expression = 'happy';
-    if (this.action?.kind === 'startle' || this.action?.kind === 'recoil') {
+    let expr: Expression = this.expressionOverride ?? 'happy';
+    if (this.expressionOverride !== null) {
+      // Explicit override requested by the scene.
+    } else if (this.action?.kind === 'startle' || this.action?.kind === 'recoil') {
       expr = 'surprised';
     } else if (this.action?.kind === 'celebrate' || (this.action?.kind === 'throw' && this.action.sweet)) {
       expr = 'joy';

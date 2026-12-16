@@ -7,7 +7,8 @@ const SCREEN_UP: Vec2 = { x: -Math.SQRT1_2, z: -Math.SQRT1_2 };
 const SCREEN_RIGHT: Vec2 = { x: Math.SQRT1_2, z: -Math.SQRT1_2 };
 
 const GAME_KEYS = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyC', 'Space',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyC', 'KeyQ', 'KeyJ', 'KeyK', 'KeyL', 'Space',
+  'Digit1', 'Digit2', 'Digit3',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
 ]);
 
@@ -49,6 +50,11 @@ export class InputDevice {
     let any = false;
     for (const c of codes) if (this.pressed.delete(c)) any = true;
     return any;
+  }
+
+  /** True if any of the keys is currently held down. */
+  isHeld(...codes: string[]): boolean {
+    return codes.some((c) => this.held.has(c));
   }
 
   endFrame(): void {

@@ -64,6 +64,12 @@ export const TUNING = {
   rescueGrace: 2.0,
   /** Seconds away from own base before touching it again emits a 'recharged' feedback event. */
   rechargeNotifyAge: 1.4,
+  /** Flag carriers move (and dodge) at this fraction of normal speed. */
+  carrierSpeedMultiplier: 0.9,
+  /** Tag immunity right after picking up a flag. */
+  pickupGrace: 1.0,
+  /** Reach for picking up or returning a flag lying on the field. */
+  flagReachRadius: 0.85,
   roundTime: 90,
 } as const;
 
@@ -113,7 +119,22 @@ export interface Participant {
   dodgeDir: Vec2;
 }
 
+/** A team's flag: sits at its base, rides on an enemy carrier, or lies where its carrier was tagged. */
+export interface FlagState {
+  /** Id of the enemy carrying this flag, or null. */
+  holder: string | null;
+  pos: Vec2;
+  atBase: boolean;
+}
+
+/**
+ * Flag events. `team` is the team that acted: for taken and dropped the carrier's team,
+ * for returned the flag owner's team.
+ */
 export type AgawanEvent =
+  | { kind: 'flagTaken'; actorId: string; team: Team; at: Vec2 }
+  | { kind: 'flagDropped'; actorId: string; team: Team; at: Vec2 }
+  | { kind: 'flagReturned'; actorId: string; team: Team; at: Vec2 }
   | { kind: 'tagged'; actorId: string; targetId: string; team: Team; at: Vec2 }
   | { kind: 'rescued'; actorId: string; targetId: string; team: Team; at: Vec2 }
   | { kind: 'captured'; actorId: string; team: Team; at: Vec2; wipeout: boolean }
@@ -125,6 +146,8 @@ export interface AgawanState {
   teamSize: TeamSize;
   arena: Arena;
   participants: Participant[];
+  /** Keyed by the team that owns the flag. */
+  flags: Record<Team, FlagState>;
   elapsed: number;
   timeLeft: number;
   blueScore: number;
@@ -141,6 +164,26 @@ export const ownBase = (arena: Arena, team: Team): Readonly<Vec2> => (team === '
 export const enemyBase = (arena: Arena, team: Team): Readonly<Vec2> => (team === 'blue' ? arena.redBase : arena.blueBase);
 /** Prison where captured members of `team` are held (next to the enemy base). */
 export const prisonFor = (arena: Arena, team: Team): Readonly<Vec2> => (team === 'blue' ? arena.redPrison : arena.bluePrison);
+
+export const otherTeam = (team: Team): Team => (team === 'blue' ? 'red' : 'blue');
+
+/** True when `p` is carrying the enemy flag. */
+export function isCarrier(s: AgawanState, p: Participant): boolean {
+  return s.flags[otherTeam(p.team)].holder === p.id;
+}
+
+/** The participant carrying `team`'s flag, if any. */
+export function carrierOf(s: AgawanState, team: Team): Participant | null {
+  const holder = s.flags[team].holder;
+  return holder === null ? null : s.participants.find((p) => p.id === holder) ?? null;
+}
+
+function createFlags(arena: Arena): Record<Team, FlagState> {
+  return {
+    blue: { holder: null, pos: copy(arena.blueBase), atBase: true },
+    red: { holder: null, pos: copy(arena.redBase), atBase: true },
+  };
+}
 
 export function isInOwnBase(arena: Arena, p: Participant): boolean {
   return distance(p.pos, ownBase(arena, p.team)) <= arena.baseRadius;
@@ -235,6 +278,7 @@ export function createAgawanState(teamSize: TeamSize = 3): AgawanState {
     teamSize,
     arena,
     participants,
+    flags: createFlags(arena),
     elapsed: 0,
     timeLeft: TUNING.roundTime,
     blueScore: 0,
@@ -249,6 +293,7 @@ export function createAgawanState(teamSize: TeamSize = 3): AgawanState {
 }
 
 export function resetPositions(s: AgawanState): void {
+  s.flags = createFlags(s.arena);
   for (const p of s.participants) {
     p.pos = spawnPos(s.arena, p.team, p.slot);
     p.vel = { x: 0, z: 0 };
@@ -304,12 +349,13 @@ function moveParticipant(
   const moving = moveLen > 0.08;
   p.sprinting = stepStamina(p.stamina, cmd.sprint, moving && p.dodge.active === 0, dt);
 
-  const baseSpeed = p.isPlayer ? TUNING.playerSpeed : aiSpeed;
+  const carryFactor = isCarrier(s, p) ? TUNING.carrierSpeedMultiplier : 1;
+  const baseSpeed = (p.isPlayer ? TUNING.playerSpeed : aiSpeed) * carryFactor;
   let vx: number;
   let vz: number;
   if (p.dodge.active > 0) {
-    vx = p.dodgeDir.x * TUNING.dodgeSpeed;
-    vz = p.dodgeDir.z * TUNING.dodgeSpeed;
+    vx = p.dodgeDir.x * TUNING.dodgeSpeed * carryFactor;
+    vz = p.dodgeDir.z * TUNING.dodgeSpeed * carryFactor;
   } else {
     const speed = baseSpeed * (p.sprinting ? TUNING.sprintMultiplier : 1);
     vx = dir.x * speed;
@@ -333,6 +379,55 @@ function awardCapture(s: AgawanState, team: Team, actorId: string, at: Vec2, wip
   }
   events.push({ kind: 'captured', actorId, team, at: copy(at), wipeout });
   resetPositions(s);
+}
+
+/** Sends a tagged participant to prison, dropping any flag they carry where they were tagged. */
+function imprison(s: AgawanState, p: Participant, events: AgawanEvent[]): Vec2 {
+  const at = copy(p.pos);
+  const flag = s.flags[otherTeam(p.team)];
+  if (flag.holder === p.id) {
+    flag.holder = null;
+    flag.pos = copy(at);
+    events.push({ kind: 'flagDropped', actorId: p.id, team: p.team, at: copy(at) });
+  }
+  p.status = 'prisoner';
+  p.pos = prisonSlotPos(s.arena, p.team, p.slot);
+  p.vel = { x: 0, z: 0 };
+  p.sprinting = false;
+  return at;
+}
+
+/** Enemy flag pickups (at its base or dropped) and returns of an own dropped flag. */
+function stepFlags(s: AgawanState, events: AgawanEvent[]): void {
+  for (const p of s.participants) {
+    if (p.status !== 'active') continue;
+
+    const enemyFlag = s.flags[otherTeam(p.team)];
+    if (enemyFlag.holder === null) {
+      const reach = enemyFlag.atBase ? s.arena.baseRadius : TUNING.flagReachRadius;
+      if (distance(p.pos, enemyFlag.pos) <= reach) {
+        enemyFlag.holder = p.id;
+        enemyFlag.atBase = false;
+        enemyFlag.pos = copy(p.pos);
+        p.grace = Math.max(p.grace, TUNING.pickupGrace);
+        events.push({ kind: 'flagTaken', actorId: p.id, team: p.team, at: copy(p.pos) });
+      }
+    }
+
+    const ownFlag = s.flags[p.team];
+    if (ownFlag.holder === null && !ownFlag.atBase && distance(p.pos, ownFlag.pos) <= TUNING.flagReachRadius) {
+      const at = copy(ownFlag.pos);
+      ownFlag.atBase = true;
+      ownFlag.pos = copy(ownBase(s.arena, p.team));
+      events.push({ kind: 'flagReturned', actorId: p.id, team: p.team, at });
+    }
+  }
+
+  // Carried flags ride with their carriers.
+  for (const team of ['blue', 'red'] as const) {
+    const carrier = carrierOf(s, team);
+    if (carrier) s.flags[team].pos = copy(carrier.pos);
+  }
 }
 
 /** Advances the match by dt. Mutates state; returns all events that occurred this tick. */
@@ -365,9 +460,12 @@ export function stepAgawan(
     }
   }
 
-  // 2. Check enemy base capture (scores a point and resets the round).
+  // 2. Flag pickups and returns.
+  stepFlags(s, events);
+
+  // 3. A carrier who brings the enemy flag into their own base scores and resets the round.
   for (const p of s.participants) {
-    if (p.status === 'active' && isInEnemyBase(s.arena, p)) {
+    if (p.status === 'active' && isCarrier(s, p) && isInOwnBase(s.arena, p)) {
       awardCapture(s, p.team, p.id, p.pos, false, events);
       if (s.timeLeft === 0) {
         s.over = true;
@@ -377,7 +475,7 @@ export function stepAgawan(
     }
   }
 
-  // 3. Check prisoner rescues (active teammate touches captured teammate).
+  // 4. Check prisoner rescues (active teammate touches captured teammate).
   for (const rescuer of s.participants) {
     if (rescuer.status !== 'active') continue;
     for (const prisoner of s.participants) {
@@ -399,7 +497,7 @@ export function stepAgawan(
     }
   }
 
-  // 4. Check recency-based tag collisions between active opponents.
+  // 5. Check recency-based tag collisions between active opponents.
   const blues = s.participants.filter((p) => p.team === 'blue' && p.status === 'active');
   const reds = s.participants.filter((p) => p.team === 'red' && p.status === 'active');
   for (const b of blues) {
@@ -411,27 +509,19 @@ export function stepAgawan(
       const blueTagsRed = canTag(s.arena, b, r);
       const redTagsBlue = canTag(s.arena, r, b);
       if (blueTagsRed && !redTagsBlue) {
-        const at = copy(r.pos);
-        r.status = 'prisoner';
-        r.pos = prisonSlotPos(s.arena, r.team, r.slot);
-        r.vel = { x: 0, z: 0 };
-        r.sprinting = false;
+        const at = imprison(s, r, events);
         s.blueTags += 1;
         if (b.isPlayer) s.playerTags += 1;
         events.push({ kind: 'tagged', actorId: b.id, targetId: r.id, team: 'blue', at });
       } else if (redTagsBlue && !blueTagsRed) {
-        const at = copy(b.pos);
-        b.status = 'prisoner';
-        b.pos = prisonSlotPos(s.arena, b.team, b.slot);
-        b.vel = { x: 0, z: 0 };
-        b.sprinting = false;
+        const at = imprison(s, b, events);
         s.redTags += 1;
         events.push({ kind: 'tagged', actorId: r.id, targetId: b.id, team: 'red', at });
       }
     }
   }
 
-  // 5. Team wipeout check: if every member of a team are prisoners, the other team wins the round!
+  // 6. Team wipeout check: if every member of a team are prisoners, the other team wins the round!
   const blueActive = s.participants.some((p) => p.team === 'blue' && p.status === 'active');
   const redActive = s.participants.some((p) => p.team === 'red' && p.status === 'active');
   if (!redActive) {

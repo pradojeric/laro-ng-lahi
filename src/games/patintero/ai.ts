@@ -35,7 +35,7 @@ export class GuardBrain {
     private readonly lag: number,
   ) {}
 
-  think(s: PatinteroState, dt: number): InputCommand {
+  think(s: PatinteroState, dt: number, controlledId: string | null = null): InputCommand {
     const g = s.guards.find((x) => x.id === this.guardId);
     if (!g) return IDLE_INPUT;
 
@@ -43,7 +43,11 @@ export class GuardBrain {
     this.seenAge += dt;
     if (this.timer <= 0) {
       const tune = tuningFor(guardLevel(s));
-      this.timer = tune.reaction + this.lag;
+      const reaction =
+        s.playerRole === 'guard' && g.kind === 'line' && linesAhead(s)[0] === g && g.id !== controlledId
+          ? Math.min(tune.reaction, 0.16)
+          : tune.reaction;
+      this.timer = reaction + this.lag;
       this.observe(s.runner);
       this.target = this.chooseTarget(s, g, tune);
     }
@@ -69,6 +73,8 @@ export class GuardBrain {
   }
 
   private chooseTarget(s: PatinteroState, g: Guard, tune: LevelTuning): number {
+    if (s.playerRole === 'guard') return this.chooseSupportTarget(s, g, tune);
+
     const r = s.runner;
     const hw = COURT.halfWidth;
     if (g.kind === 'center') {
@@ -86,5 +92,35 @@ export class GuardBrain {
     const cover = -(Math.sign(first.pos.x) || 1) * (hw / 2);
     const weight = aware ? tune.teamwork * 0.5 : tune.teamwork;
     return track + (cover - track) * weight;
+  }
+
+  /** Guard-role teammate positioning: funnel the runner toward the player without stealing tags. */
+  private chooseSupportTarget(s: PatinteroState, g: Guard, tune: LevelTuning): number {
+    const r = s.runner;
+    const hw = COURT.halfWidth;
+    const [first, second] = linesAhead(s);
+
+    if (g.kind === 'center') {
+      // Pinch the active corridor when the runner is inside the inner/mid lanes; if the runner hugs
+      // the sideline, hold position instead of shadow-locking their z.
+      if (Math.abs(r.x) < 2.25) {
+        const pinchZ = first ? r.z * 0.65 + first.lineZ * 0.35 : r.z;
+        return clamp(pinchZ, COURT.startZ, COURT.endZ);
+      }
+      return g.pos.z;
+    }
+
+    const aware = Math.abs(r.z - g.lineZ) < tune.lineAwareness;
+    if (g === first) {
+      return aware ? clamp(r.x, -hw, hw) : clamp(r.x * 0.5, -hw * 0.5, hw * 0.5);
+    }
+    if (g === second && first) {
+      const cover = -(Math.sign(first.pos.x) || 1) * (hw * 0.5);
+      if (!aware) return g.pos.x + (cover - g.pos.x) * 0.65;
+      const track = clamp(r.x, -hw, hw);
+      return track + (cover - track) * 0.35;
+    }
+    // Deeper or passed lines drift back toward center so they stay ready for the next phase.
+    return aware ? clamp(r.x, -hw, hw) : 0;
   }
 }

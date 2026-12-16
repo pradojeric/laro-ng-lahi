@@ -7,7 +7,7 @@ import { OcclusionCutout } from '../../entities/occlusion-cutout';
 import { starLine } from '../../ui/stars';
 import { AgawanBrain } from './ai';
 import {
-  agawanScore, agawanStars, canTag, createAgawanState, getPlayer, MAX_LEVEL,
+  agawanScore, agawanStars, canTag, createAgawanState, getPlayer, isCarrier, MAX_LEVEL,
   PLAYER_ID, stepAgawan, type AgawanEvent, type AgawanState,
 } from './sim';
 import { AgawanBaseView } from './view';
@@ -27,12 +27,20 @@ function statusLines(s: AgawanState): string[] {
   let hint: string;
   if (player.status === 'prisoner') {
     hint = 'Captured! Wait for a teammate to rescue you';
+  } else if (isCarrier(s, player)) {
+    hint = 'You have the Red flag! Bring it to Blue Base!';
+  } else if (s.flags.blue.holder !== null) {
+    hint = 'Red has our flag! Tag the carrier!';
+  } else if (!s.flags.blue.atBase) {
+    hint = 'Our flag is down! Touch it to send it home';
+  } else if (s.flags.red.holder === null && !s.flags.red.atBase) {
+    hint = 'Red flag dropped! Grab it and bring it home';
   } else if (bluePrisoners > 0) {
     hint = `Teammate captured! Rescue at Red Prison`;
   } else if (charged) {
-    hint = 'Charged! Tag green-ringed enemies or raid';
+    hint = 'Charged! Tag green-ringed enemies, or grab the Red flag';
   } else {
-    hint = 'Touch Blue Base to charge, or raid Red Base!';
+    hint = 'Touch Blue Base to charge, or grab the Red flag!';
   }
 
   const lines = [
@@ -120,12 +128,42 @@ export function createAgawanBase(ctx: SceneContext, role: Role): GameScene {
           ctx.fx.shake(0.35);
           ctx.hud.bump();
           ctx.hud.flash('gold');
-          ctx.hud.toast(e.wipeout ? 'All Red captured! Blue wins the round!' : 'Agaw Base! Blue scores!');
+          ctx.hud.toast(e.wipeout ? 'All Red captured! Blue wins the round!' : 'Flag home! Blue scores!');
         } else {
           ctx.audio.play('thud');
           ctx.fx.shake(0.42);
           ctx.hud.flash('danger');
-          ctx.hud.toast(e.wipeout ? 'All Blue captured! Red takes the round.' : 'Red captured Blue Base!');
+          ctx.hud.toast(e.wipeout ? 'All Blue captured! Red takes the round.' : 'Red brought our flag home!');
+        }
+        break;
+      }
+      case 'flagTaken': {
+        view.onFlagTaken(e.actorId, e.at, e.team);
+        if (e.actorId === PLAYER_ID) {
+          ctx.audio.play('pickup');
+          ctx.hud.flash('gold');
+          ctx.hud.toast('You have the flag! Bring it home!');
+        } else if (e.team === 'blue') {
+          ctx.audio.play('pickup', 0.6);
+          ctx.hud.toast('A teammate has the Red flag! Cover them!');
+        } else {
+          ctx.audio.play('spotted', 0.6);
+          ctx.hud.toast('Red took our flag! Stop the carrier!');
+        }
+        break;
+      }
+      case 'flagDropped': {
+        view.onFlagDropped(e.at);
+        ctx.hud.toast(e.team === 'blue' ? 'Flag dropped! Grab it again!' : 'Red dropped our flag! Touch it to send it home!');
+        break;
+      }
+      case 'flagReturned': {
+        view.onFlagReturned(e.at, e.team);
+        if (e.team === 'blue') {
+          ctx.audio.play('pickup', 0.6);
+          ctx.hud.toast('Our flag is back at Blue Base!');
+        } else {
+          ctx.hud.toast('Red sent their flag home.');
         }
         break;
       }

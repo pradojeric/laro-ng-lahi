@@ -97,6 +97,38 @@ describe('GuardBrain', () => {
     const brain = new GuardBrain(second.id, 0);
     expect(steer(brain, s, 10)).toBeLessThan(0);
   });
+
+  it('funnels the runner as a second-line teammate in guard role even at level 0', () => {
+    const s = createPatinteroState('guard');
+    s.runner = { x: 0, z: COURT.startZ - 2 };
+    const [first, second] = linesAhead(s);
+    first.pos.x = 2.2;
+    second.pos.x = 0.5;
+    const brain = new GuardBrain(second.id, 0);
+    expect(steer(brain, s, 10)).toBeLessThan(0);
+  });
+
+  it('recenters deeper back lines in guard role instead of leaving them on the sideline', () => {
+    const s = createPatinteroState('guard');
+    s.runner = { x: 2, z: COURT.startZ - 2 };
+    const ahead = linesAhead(s);
+    const deep = ahead[2];
+    deep.pos.x = 2.5;
+    const brain = new GuardBrain(deep.id, 0);
+    expect(steer(brain, s, 10)).toBeLessThan(0);
+  });
+
+  it('has the patotot pressure the active corridor across inner/mid lanes in guard role', () => {
+    const s = createPatinteroState('guard');
+    const pat = s.guards.find((g) => g.kind === 'center')!;
+    pat.pos.z = 5;
+    // Runner is beyond level-0 centerAwareness (2.0) but within guard-role support awareness (2.25).
+    s.runner = { x: 2.1, z: -7 };
+    const brain = new GuardBrain(pat.id, 0);
+    let mz = 0;
+    for (let i = 0; i < 10; i++) mz = brain.think(s, DT, 'guard-0').move.z;
+    expect(mz).toBeLessThan(0);
+  });
 });
 
 describe('guards against a scripted runner', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { IDLE_INPUT, type InputCommand } from '../../core/types';
 import { distance } from '../../core/vec2';
 import {
-  agawanScore, agawanStars, arenaFor, canTag, createAgawanState, getPlayer,
+  agawanScore, agawanStars, arenaFor, canTag, createAgawanState, getPlayer, isCarrier,
   PLAYER_ID, prisonFor, STAR_THRESHOLDS, stepAgawan, TUNING,
 } from './sim';
 
@@ -136,23 +136,141 @@ describe('stepAgawan — prisoners, rescues, and base capture', () => {
     expect(s.playerRescues).toBe(1);
   });
 
-  it('awards a capture point and resets positions when an active player touches the enemy base', () => {
+  it('picks up the enemy flag at their base without scoring', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    const player = getPlayer(s);
+    player.pos = { ...ARENA.redBase };
+    const events = stepAgawan(s, {}, DT);
+    expect(events.some((e) => e.kind === 'flagTaken' && e.actorId === PLAYER_ID && e.team === 'blue')).toBe(true);
+    expect(events.some((e) => e.kind === 'captured')).toBe(false);
+    expect(s.blueScore).toBe(0);
+    expect(s.flags.red.holder).toBe(PLAYER_ID);
+    expect(s.flags.red.atBase).toBe(false);
+    expect(isCarrier(s, player)).toBe(true);
+    expect(player.grace).toBeCloseTo(TUNING.pickupGrace);
+  });
+
+  it('awards a capture point and resets when the carrier brings the flag home', () => {
     const s = createAgawanState(3);
     clearGrace(s);
     const player = getPlayer(s);
     const prisoner = s.participants.find((p) => p.id === 'blue-2')!;
     prisoner.status = 'prisoner';
     prisoner.pos = { ...ARENA.redPrison };
-
     player.pos = { ...ARENA.redBase };
+    stepAgawan(s, {}, DT);
+
+    player.pos = { ...ARENA.blueBase };
     const events = stepAgawan(s, {}, DT);
     expect(events.some((e) => e.kind === 'captured' && e.team === 'blue' && !e.wipeout)).toBe(true);
     expect(s.blueScore).toBe(1);
     expect(s.level).toBe(1);
-    // All participants reset to active near their own bases.
+    // All participants reset to active near their own bases, and both flags are home.
     expect(s.participants.every((p) => p.status === 'active')).toBe(true);
     expect(player.pos.z).toBeLessThan(0);
     expect(prisoner.pos.z).toBeLessThan(0);
+    expect(s.flags.red).toMatchObject({ holder: null, atBase: true });
+    expect(s.flags.blue).toMatchObject({ holder: null, atBase: true });
+  });
+
+  it('does not score in own base without the flag', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    getPlayer(s).pos = { ...ARENA.blueBase };
+    const events = stepAgawan(s, {}, DT);
+    expect(events.some((e) => e.kind === 'captured')).toBe(false);
+    expect(s.blueScore).toBe(0);
+  });
+
+  it('carried flag follows its carrier', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    const player = getPlayer(s);
+    player.pos = { ...ARENA.redBase };
+    stepAgawan(s, {}, DT);
+    for (let i = 0; i < 20; i++) stepAgawan(s, { [PLAYER_ID]: moving(0, -1) }, DT);
+    expect(distance(s.flags.red.pos, player.pos)).toBeLessThan(1e-9);
+  });
+
+  it('drops the flag where the carrier is tagged; a teammate can pick it up', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    const player = getPlayer(s);
+    const red = s.participants.find((p) => p.id === 'red-0')!;
+    player.pos = { ...ARENA.redBase };
+    stepAgawan(s, {}, DT);
+
+    player.grace = 0;
+    player.pos = { x: 1, z: 2 };
+    player.baseTouchTime = 0;
+    red.pos = { x: 1.3, z: 2 };
+    red.baseTouchTime = 5;
+    const events = stepAgawan(s, {}, DT);
+    expect(events.some((e) => e.kind === 'flagDropped' && e.actorId === PLAYER_ID)).toBe(true);
+    expect(player.status).toBe('prisoner');
+    expect(s.flags.red).toMatchObject({ holder: null, atBase: false });
+    expect(distance(s.flags.red.pos, { x: 1, z: 2 })).toBeLessThan(0.2);
+
+    // Move Red away so it doesn't return the flag, then a Blue teammate grabs it.
+    red.pos = { x: -6, z: 8 };
+    const mate = s.participants.find((p) => p.id === 'blue-1')!;
+    mate.pos = { ...s.flags.red.pos };
+    const pick = stepAgawan(s, {}, DT);
+    expect(pick.some((e) => e.kind === 'flagTaken' && e.actorId === 'blue-1')).toBe(true);
+    expect(s.flags.red.holder).toBe('blue-1');
+  });
+
+  it('a defender touching their own dropped flag sends it home', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    s.flags.red = { holder: null, pos: { x: 2, z: 0 }, atBase: false };
+    const red = s.participants.find((p) => p.id === 'red-1')!;
+    red.pos = { x: 2.2, z: 0 };
+    const events = stepAgawan(s, {}, DT);
+    expect(events.some((e) => e.kind === 'flagReturned' && e.actorId === 'red-1' && e.team === 'red')).toBe(true);
+    expect(s.flags.red.atBase).toBe(true);
+    expect(distance(s.flags.red.pos, ARENA.redBase)).toBeLessThan(1e-9);
+  });
+
+  it('lets both teams carry a flag at the same time', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    getPlayer(s).pos = { ...ARENA.redBase };
+    s.participants.find((p) => p.id === 'red-0')!.pos = { ...ARENA.blueBase };
+    stepAgawan(s, {}, DT);
+    expect(s.flags.red.holder).toBe(PLAYER_ID);
+    expect(s.flags.blue.holder).toBe('red-0');
+  });
+
+  it('pickup grace blocks an immediate tag', () => {
+    const s = createAgawanState(3);
+    clearGrace(s);
+    const player = getPlayer(s);
+    const red = s.participants.find((p) => p.id === 'red-0')!;
+    player.pos = { x: ARENA.redBase.x, z: ARENA.redBase.z - 1.5 };
+    player.baseTouchTime = 0;
+    red.pos = { x: ARENA.redBase.x + 0.3, z: ARENA.redBase.z - 1.5 };
+    red.baseTouchTime = 5;
+    s.elapsed = 6;
+    stepAgawan(s, {}, DT);
+    expect(s.flags.red.holder).toBe(PLAYER_ID);
+    expect(player.status).toBe('active');
+  });
+
+  it('carrier moves 10% slower', () => {
+    const free = createAgawanState(3);
+    const carrying = createAgawanState(3);
+    for (const st of [free, carrying]) {
+      clearGrace(st);
+      getPlayer(st).pos = { x: 0, z: 0 };
+    }
+    carrying.flags.red = { holder: PLAYER_ID, pos: { x: 0, z: 0 }, atBase: false };
+    for (let i = 0; i < 30; i++) {
+      stepAgawan(free, { [PLAYER_ID]: moving(1, 0) }, DT);
+      stepAgawan(carrying, { [PLAYER_ID]: moving(1, 0) }, DT);
+    }
+    expect(getPlayer(carrying).pos.x / getPlayer(free).pos.x).toBeCloseTo(TUNING.carrierSpeedMultiplier, 5);
   });
 
   it('triggers a wipeout round win when all 3 enemies are prisoners', () => {

@@ -1,0 +1,244 @@
+import { handleKnockdown } from './knockdown';
+import { PUNCH_SPEC, isInterruptible, minStaminaFor } from './punches';
+import { addPoints } from './scoring';
+import {
+  CANCEL_FRACTION,
+  COMBO_CAP,
+  COMBO_DAMAGE_STEP,
+  COMBO_POINTS_STEP,
+  COMBO_WINDOW,
+  DAZE_DURATION,
+  DAZE_HITS,
+  DAZE_HIT_WINDOW,
+  DAZE_IMMUNITY,
+  GUARD_BREAK_STAGGER,
+  INTERRUPT_MULT,
+  PARRY_COUNTER_MULT,
+  PARRY_COUNTER_WINDOW,
+  PARRY_STAGGER,
+  PARRY_STAMINA_GAIN,
+  ROPE_DAMAGE_MULT,
+  ROPE_GUARD_DRAIN_MULT,
+  SLIP_COUNTER_MULT,
+  SLIP_COUNTER_WINDOW,
+  SLIP_INTO_HOOK_MULT,
+  STAMINA_REGEN_DELAY,
+  TIRED_DAMAGE_MULT,
+  TIRED_STAMINA,
+  TIRED_WINDUP_MULT,
+  WHIFF_STAMINA_PENALTY,
+  type BoxingEvent,
+  type CounterKind,
+  type FighterState,
+  type PunchKind,
+  type Side,
+  type StreetBoxingState,
+} from './types';
+
+/** True during the early part of a punch's recovery, when it can be cancelled into a slip or a different punch. */
+export function inCancelWindow(f: FighterState): boolean {
+  const atk = f.attack;
+  return atk !== null && atk.phase === 'recovery' && atk.timer >= PUNCH_SPEC[atk.kind].recovery * (1 - CANCEL_FRACTION);
+}
+
+/** A fighter can punch when free, or cancel early recovery into a *different* punch. */
+export function canStartPunch(f: FighterState, kind: PunchKind): boolean {
+  if (f.down || f.staggerTimer > 0) return false;
+  if (f.stamina < minStaminaFor(kind)) return false;
+  if (f.attack === null) return true;
+  return f.attack.kind !== kind && inCancelWindow(f);
+}
+
+export function startPunch(f: FighterState, kind: PunchKind, side: Side, events: BoxingEvent[]): boolean {
+  if (!canStartPunch(f, kind)) return false;
+  const spec = PUNCH_SPEC[kind];
+  const tired = f.stamina < TIRED_STAMINA;
+
+  f.stamina = Math.max(0, f.stamina - spec.staminaCost);
+  f.staminaRegenDelay = STAMINA_REGEN_DELAY;
+  f.guarding = false;
+  f.parryTimer = 0;
+  f.slipTimer = 0;
+  f.slipDir = 0;
+
+  const counterKind: CounterKind = f.counterTimer > 0 ? f.counterKind : 'none';
+  f.counterTimer = 0;
+  f.counterKind = 'none';
+
+  const windupTime = spec.windup * f.windupMult * (tired ? TIRED_WINDUP_MULT : 1);
+  f.attack = { kind, phase: 'windup', timer: windupTime, windupTime, hitResolved: false, counterKind, side: kind === 'hook' ? side : 0, tired };
+  events.push({ kind: 'punch', fighter: f.id, punch: kind, counter: counterKind, side: f.attack.side });
+  return true;
+}
+
+function whiff(attacker: FighterState, kind: PunchKind): void {
+  attacker.stamina = Math.max(0, attacker.stamina - PUNCH_SPEC[kind].staminaCost * WHIFF_STAMINA_PENALTY);
+  attacker.comboCount = 0;
+  attacker.comboTimer = 0;
+}
+
+function registerHitTaken(f: FighterState, events: BoxingEvent[]): void {
+  f.hitStreak = f.hitStreakTimer > 0 ? f.hitStreak + 1 : 1;
+  f.hitStreakTimer = DAZE_HIT_WINDOW;
+  if (f.hitStreak >= DAZE_HITS && f.dazeImmunity <= 0 && f.hp > 0) {
+    f.dazeTimer = DAZE_DURATION;
+    f.dazeImmunity = DAZE_DURATION + DAZE_IMMUNITY;
+    f.hitStreak = 0;
+    f.parryTimer = 0;
+    events.push({ kind: 'dazed', fighter: f.id });
+  }
+}
+
+function resolveAttackHit(state: StreetBoxingState, attacker: FighterState, defender: FighterState, events: BoxingEvent[]): void {
+  const atk = attacker.attack;
+  if (!atk || atk.hitResolved) return;
+  atk.hitResolved = true;
+
+  const spec = PUNCH_SPEC[atk.kind];
+  const dist = Math.abs(attacker.pos - defender.pos);
+
+  if (dist > spec.reach) {
+    whiff(attacker, atk.kind);
+    return;
+  }
+
+  // Slip: hooks are evaded by slipping away from their side; others by distance vs slipReach.
+  let slippedInto = false;
+  if (defender.slipTimer > 0) {
+    const evaded = atk.kind === 'hook' ? defender.slipDir === -atk.side : dist > spec.slipReach;
+    if (evaded) {
+      defender.counterTimer = SLIP_COUNTER_WINDOW;
+      defender.counterKind = 'slip';
+      addPoints(state, defender.id, 45);
+      whiff(attacker, atk.kind);
+      events.push({ kind: 'slip-evade', defender: defender.id, punch: atk.kind });
+      return;
+    }
+    slippedInto = atk.kind === 'hook';
+  }
+
+  // Parry (timed guard tap)
+  if (defender.parryTimer > 0) {
+    defender.parryTimer = 0;
+    defender.stamina = Math.min(defender.maxStamina, defender.stamina + PARRY_STAMINA_GAIN);
+    defender.counterTimer = PARRY_COUNTER_WINDOW;
+    defender.counterKind = 'parry';
+    attacker.attack = null;
+    attacker.buffered = null;
+    attacker.staggerTimer = PARRY_STAGGER;
+    attacker.comboCount = 0;
+    attacker.comboTimer = 0;
+    addPoints(state, defender.id, 90);
+    if (defender.id === 'player') state.parries += 1;
+    events.push({ kind: 'parry', defender: defender.id, attacker: attacker.id, punch: atk.kind });
+    return;
+  }
+
+  // Held guard
+  if (defender.guarding) {
+    const chip = Math.max(1, Math.round(spec.damage * spec.guardChip * defender.chipMult));
+    defender.hp = Math.max(1, defender.hp - chip); // chip alone never knocks down
+    const drain = spec.guardStaminaDrain * (defender.onRopes ? ROPE_GUARD_DRAIN_MULT : 1);
+    defender.stamina = Math.max(0, defender.stamina - drain);
+    defender.pos += attacker.facing * spec.knockback * 0.45;
+    attacker.comboCount = 0;
+    attacker.comboTimer = 0;
+    const guardBreak = defender.stamina <= 0;
+    if (guardBreak) {
+      defender.guarding = false;
+      defender.staggerTimer = GUARD_BREAK_STAGGER;
+      addPoints(state, attacker.id, 80);
+      if (attacker.id === 'player') state.guardBreaks += 1;
+    } else {
+      addPoints(state, attacker.id, Math.round(spec.points * 0.25));
+    }
+    events.push({ kind: 'block', attacker: attacker.id, defender: defender.id, punch: atk.kind, chip, guardBreak });
+    return;
+  }
+
+  // Clean hit
+  const isStaggerPunish = defender.staggerTimer > 0;
+  const counter: CounterKind = atk.counterKind !== 'none' ? atk.counterKind : isStaggerPunish ? 'parry' : 'none';
+  const interrupt =
+    atk.kind === 'jab' && defender.attack !== null && defender.attack.phase === 'windup' && isInterruptible(defender.attack.kind);
+  if (interrupt) defender.attack = null;
+
+  // Only varied punches build a combo: repeating the last punch starts a new chain.
+  const chain = attacker.comboTimer > 0 && attacker.comboKind !== atk.kind ? Math.min(attacker.comboCount, COMBO_CAP) : 0;
+
+  let mult = 1;
+  if (counter === 'parry') mult = PARRY_COUNTER_MULT + attacker.counterBonus;
+  else if (counter === 'slip') mult = SLIP_COUNTER_MULT + attacker.counterBonus;
+  else if (interrupt) mult = INTERRUPT_MULT;
+  if (slippedInto) mult *= SLIP_INTO_HOOK_MULT;
+  if (defender.onRopes) mult *= ROPE_DAMAGE_MULT;
+  if (atk.tired) mult *= TIRED_DAMAGE_MULT;
+  if (chain > 0) mult *= 1 + COMBO_DAMAGE_STEP * chain;
+
+  const damage = Math.round(spec.damage * mult);
+  defender.hp = Math.max(0, defender.hp - damage);
+  defender.hurtTimer = 0.22;
+  defender.pos += attacker.facing * spec.knockback;
+
+  attacker.comboCount = chain + 1;
+  attacker.comboKind = atk.kind;
+  attacker.comboTimer = COMBO_WINDOW;
+
+  let pts = spec.points + COMBO_POINTS_STEP * chain;
+  if (counter === 'parry') pts += 55;
+  else if (counter === 'slip') pts += 45;
+  if (interrupt) pts += 25;
+  addPoints(state, attacker.id, pts);
+
+  if (attacker.id === 'player') {
+    if (atk.kind === 'jab') state.jabsLanded += 1;
+    else if (atk.kind === 'straight') state.straightsLanded += 1;
+    else if (atk.kind === 'hook') state.hooksLanded += 1;
+    else state.uppercutsLanded += 1;
+    if (counter === 'slip') state.slipCounters += 1;
+    state.bestCombo = Math.max(state.bestCombo, attacker.comboCount);
+  }
+
+  events.push({
+    kind: 'hit',
+    attacker: attacker.id,
+    defender: defender.id,
+    punch: atk.kind,
+    damage,
+    counter,
+    interrupt,
+    combo: attacker.comboCount,
+    onRopes: defender.onRopes,
+    slippedInto,
+  });
+
+  if (defender.hp <= 0) {
+    handleKnockdown(state, attacker, defender, events);
+  } else {
+    registerHitTaken(defender, events);
+  }
+}
+
+export function stepAttack(state: StreetBoxingState, attacker: FighterState, defender: FighterState, dt: number, events: BoxingEvent[]): void {
+  const atk = attacker.attack;
+  if (!atk) return;
+  const spec = PUNCH_SPEC[atk.kind];
+
+  if (atk.phase === 'windup') {
+    attacker.pos += attacker.facing * (spec.lunge / atk.windupTime) * dt;
+  }
+
+  atk.timer -= dt;
+  if (atk.timer > 0) return;
+
+  if (atk.phase === 'windup') {
+    atk.phase = 'active';
+    atk.timer = spec.active;
+    resolveAttackHit(state, attacker, defender, events);
+  } else if (atk.phase === 'active') {
+    atk.phase = 'recovery';
+    atk.timer = spec.recovery;
+  } else {
+    attacker.attack = null;
+  }
+}

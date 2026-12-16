@@ -88,8 +88,11 @@ describe('BestScores reset and star counting', () => {
       taguan: { roles: { standard: {}, it: {} } },
       'agawan-base': { roles: { standard: {}, it: {} } },
       sipa: { roles: { standard: {}, it: {}, rumble: {} } },
+      'sipa-ball': { roles: { standard: {}, it: {} } },
+      'dodge-ball': { roles: { standard: {}, it: {} } },
+      'street-boxing': { roles: { standard: {}, it: {} } },
     };
 
-    expect(countTotalStars(bests, catalog)).toEqual({ earned: 6, max: 33 });
+    expect(countTotalStars(bests, catalog)).toEqual({ earned: 6, max: 51 });
   });
 });

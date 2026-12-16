@@ -95,6 +95,70 @@ describe('Agawan Base AI (decideMove & AgawanBrain)', () => {
     expect(distance(decision.target, prey.pos)).toBeLessThan(1.5);
   });
 
+  it('carrier heads home to its own base', () => {
+    const s = createAgawanState(3);
+    for (const p of s.participants) p.grace = 0;
+    const bot = s.participants.find((p) => p.id === 'blue-1')!;
+    bot.pos = { x: 0, z: 5 };
+    s.flags.red = { holder: bot.id, pos: { ...bot.pos }, atBase: false };
+    for (const r of s.participants.filter((p) => p.team === 'red')) {
+      r.pos = { x: 6, z: 9 };
+      r.baseTouchTime = 0;
+    }
+
+    const decision = decideMove(s, bot);
+    expect(decision.intent).toBe('carry');
+    expect(distance(decision.target, ARENA.blueBase)).toBeLessThan(0.1);
+  });
+
+  it('defender chases the enemy carrying our flag', () => {
+    const s = createAgawanState(3);
+    for (const p of s.participants) p.grace = 0;
+    const defender = s.participants.find((p) => p.id === 'blue-2')!;
+    const carrier = s.participants.find((p) => p.id === 'red-0')!;
+    defender.pos = { x: 0, z: -7 };
+    defender.baseTouchTime = 8;
+    carrier.pos = { x: 2, z: -2 };
+    carrier.baseTouchTime = 1;
+    s.flags.blue = { holder: carrier.id, pos: { ...carrier.pos }, atBase: false };
+
+    const decision = decideMove(s, defender);
+    expect(decision.intent).toBe('defend');
+    expect(distance(decision.target, carrier.pos)).toBeLessThan(1.5);
+  });
+
+  it('raider goes for the dropped enemy flag', () => {
+    const s = createAgawanState(3);
+    for (const p of s.participants) p.grace = 0;
+    const bot = s.participants.find((p) => p.id === 'blue-1')!;
+    bot.pos = { x: 0, z: 0 };
+    s.flags.red = { holder: null, pos: { x: 1, z: 3 }, atBase: false };
+    for (const r of s.participants.filter((p) => p.team === 'red')) {
+      r.pos = { x: -6, z: 10 };
+      r.baseTouchTime = 0;
+    }
+
+    const decision = decideMove(s, bot);
+    expect(decision.intent).toBe('grab');
+    expect(distance(decision.target, s.flags.red.pos)).toBeLessThan(0.1);
+  });
+
+  it('sends its own dropped flag home when nearby', () => {
+    const s = createAgawanState(3);
+    for (const p of s.participants) p.grace = 0;
+    const bot = s.participants.find((p) => p.id === 'blue-2')!;
+    bot.pos = { x: 0, z: -6 };
+    s.flags.blue = { holder: null, pos: { x: 1, z: -3 }, atBase: false };
+    for (const r of s.participants.filter((p) => p.team === 'red')) {
+      r.pos = { x: 6, z: 9 };
+      r.baseTouchTime = 0;
+    }
+
+    const decision = decideMove(s, bot);
+    expect(decision.intent).toBe('return');
+    expect(distance(decision.target, s.flags.blue.pos)).toBeLessThan(0.1);
+  });
+
   it.each([3, 5] as TeamSize[])('runs a full AI simulation with %i per side cleanly with active play and bounded positions', (size) => {
     const s = createAgawanState(size);
     const arena = arenaFor(size);

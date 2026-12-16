@@ -4,7 +4,7 @@ import { createStage } from '../../core/stage';
 import { createAmbientMotes, updateBanderitas, type AmbientMotesHandle } from '../../entities/ambient';
 import { CharacterRig, type HairStyle } from '../../entities/character';
 import { createLabelSprite } from '../../entities/label-sprite';
-import { flatMaterial } from '../../entities/props';
+import { boxMesh, cylinderMesh, flatMaterial } from '../../entities/props';
 import { DustTrail, Particles } from '../../entities/particles';
 import { buildAgawanPark } from './scenery';
 import {
@@ -27,6 +27,27 @@ const RING_COLORS = {
   prisoner: 0xfff27a,
 } as const;
 
+const TEAM_FLAG_COLORS: Record<Team, { cloth: number; trim: number }> = {
+  blue: { cloth: 0x2f6fde, trim: 0x93c5fd },
+  red: { cloth: 0xd64040, trim: 0xfca5a5 },
+};
+
+/** Small hand-held flag on a pole, shown while a team's flag is carried or lying dropped. */
+function createPortableFlag(team: Team): { group: THREE.Group; cloth: THREE.Mesh } {
+  const { cloth: color, trim } = TEAM_FLAG_COLORS[team];
+  const group = new THREE.Group();
+  const pole = cylinderMesh(0.035, 0.035, 1.7, 0x7d5330, 6);
+  pole.position.y = 0.85;
+  const cloth = boxMesh(0.62, 0.36, 0.04, color);
+  cloth.position.set(0.33, 1.48, 0);
+  const stripe = boxMesh(0.58, 0.07, 0.05, trim);
+  stripe.position.y = -0.09;
+  cloth.add(stripe);
+  group.add(pole, cloth);
+  group.visible = false;
+  return { group, cloth };
+}
+
 interface ParticipantVisual {
   rig: CharacterRig;
   ring: THREE.Mesh;
@@ -46,6 +67,7 @@ export class AgawanBaseView {
   private readonly redBaseDisc: THREE.Mesh;
   private readonly blueFlag: THREE.Mesh;
   private readonly redFlag: THREE.Mesh;
+  private readonly portableFlags: Record<Team, { group: THREE.Group; cloth: THREE.Mesh }>;
   private readonly particles = new Particles();
   private readonly dust = new DustTrail(this.particles);
 
@@ -67,6 +89,8 @@ export class AgawanBaseView {
     this.redBaseDisc = park.redBaseDisc;
     this.blueFlag = park.blueFlag;
     this.redFlag = park.redFlag;
+    this.portableFlags = { blue: createPortableFlag('blue'), red: createPortableFlag('red') };
+    this.scene.add(this.portableFlags.blue.group, this.portableFlags.red.group);
 
     // Clear isometric labels for bases and prisons.
     const blueLabel = createLabelSprite('Blue Base', { background: '#dbeafe', color: '#1e3a8a', height: 0.68 });
@@ -145,6 +169,22 @@ export class AgawanBaseView {
     this.particles.burst(at, { count: 6, color: 0xffe047, speed: 1.6, up: 2.8, life: 0.4, size: 0.09, y: 0.4 });
   }
 
+  onFlagTaken(actorId: string, at: Vec2, team: Team): void {
+    this.visuals.get(actorId)?.rig.celebrate();
+    const color = team === 'blue' ? 0x60a5fa : 0xff6b6b;
+    this.particles.burst(at, { count: 14, color, speed: 2.6, up: 4.5, life: 0.7, size: 0.12, y: 1.0 });
+    this.particles.burst(at, { count: 8, color: 0xffe047, speed: 2.0, up: 4.0, life: 0.6, size: 0.1, y: 1.2 });
+  }
+
+  onFlagDropped(at: Vec2): void {
+    this.particles.burst(at, { count: 12, color: 0xe8dcc0, speed: 2.4, up: 1.8, life: 0.5, y: 0.3 });
+  }
+
+  onFlagReturned(at: Vec2, team: Team): void {
+    const color = team === 'blue' ? 0x60a5fa : 0xff6b6b;
+    this.particles.burst(at, { count: 12, color, speed: 2.2, up: 3.2, life: 0.55, size: 0.11, y: 0.4 });
+  }
+
   onDodged(p: Participant): void {
     this.visuals.get(p.id)?.rig.roll(p.dodgeDir, TUNING.dodgeTime + 0.08);
     this.particles.burst(p.pos, { count: 9, color: 0xe8dcc0, speed: 2.2, up: 1.3, life: 0.4 });
@@ -215,6 +255,8 @@ export class AgawanBaseView {
       }
     }
 
+    this.syncFlags(s, time);
+
     // Gentle wave on base flags, fiesta banderitas, subtle base disc pulse, and drifting afternoon motes.
     this.blueFlag.rotation.y = Math.sin(time * 3.5) * 0.22;
     this.redFlag.rotation.y = Math.sin(time * 3.5 + 1.2) * 0.22;
@@ -227,5 +269,31 @@ export class AgawanBaseView {
 
     if (player.status === 'active') this.dust.update(player.pos, dt);
     this.particles.update(dt);
+  }
+
+  /** Base cloth shows only while the flag is home; otherwise the portable flag rides its carrier or lies on the ground. */
+  private syncFlags(s: AgawanState, time: number): void {
+    for (const team of ['blue', 'red'] as const) {
+      const flag = s.flags[team];
+      (team === 'blue' ? this.blueFlag : this.redFlag).visible = flag.atBase;
+      const portable = this.portableFlags[team];
+      portable.group.visible = !flag.atBase;
+      if (flag.atBase) continue;
+
+      const carrier = flag.holder === null ? null : s.participants.find((p) => p.id === flag.holder);
+      if (carrier) {
+        // Trail slightly behind the carrier's movement, upright and fluttering.
+        const speed = Math.hypot(carrier.vel.x, carrier.vel.z);
+        const back = speed > 0.1 ? { x: -carrier.vel.x / speed, z: -carrier.vel.z / speed } : { x: 0, z: 0 };
+        portable.group.position.set(carrier.pos.x + back.x * 0.28, 0.45, carrier.pos.z + back.z * 0.28);
+        portable.group.rotation.set(0, Math.atan2(back.x, back.z) + Math.PI / 2, 0);
+        portable.cloth.rotation.y = Math.sin(time * 9) * 0.3;
+      } else {
+        // Lying on the ground where its carrier was tagged.
+        portable.group.position.set(flag.pos.x, 0.06, flag.pos.z);
+        portable.group.rotation.set(0, 0.6, Math.PI / 2 - 0.12);
+        portable.cloth.rotation.y = 0;
+      }
+    }
   }
 }
