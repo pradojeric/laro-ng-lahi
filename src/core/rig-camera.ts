@@ -13,6 +13,8 @@ export interface CameraShot {
   target: Vec3;
   /** Vertical field of view in degrees. */
   fov: number;
+  /** Jump straight to this shot instead of easing (a hard cut, e.g. into a replay). */
+  cut?: boolean;
 }
 
 /** Perspective camera that eases toward the shot a scene asks for, with the same trauma shake as the isometric camera. */

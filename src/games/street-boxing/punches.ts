@@ -1,4 +1,4 @@
-import type { PunchKind, PunchSpec } from './types';
+import type { FighterState, Hand, PunchKind, PunchSpec, Side } from './types';
 
 /**
  * Punch roster. Rock-paper-scissors:
@@ -66,9 +66,40 @@ export const PUNCH_SPEC: Record<PunchKind, PunchSpec> = {
   },
 };
 
+/**
+ * Lead-hand hooks and uppercuts are a little quicker and lighter than rear-hand ones.
+ * (Jabs are always lead and straights always rear, so their specs already include this.)
+ */
+export const LEAD_POWER_PUNCH = { windupMult: 0.88, damageMult: 0.85 } as const;
+
+function isPowerPunch(kind: PunchKind): boolean {
+  return kind === 'hook' || kind === 'uppercut';
+}
+
+export function handWindupMult(kind: PunchKind, hand: Hand): number {
+  return hand === 'lead' && isPowerPunch(kind) ? LEAD_POWER_PUNCH.windupMult : 1;
+}
+
+export function handDamageMult(kind: PunchKind, hand: Hand): number {
+  return hand === 'lead' && isPowerPunch(kind) ? LEAD_POWER_PUNCH.damageMult : 1;
+}
+
+/**
+ * Camera-relative side a hand throws hooks from. Everyone fights orthodox; the lead glove is on the fighter's
+ * local -x, which ends up on the -facing side once the fighter is turned toward the opponent.
+ */
+export function handSide(f: Pick<FighterState, 'facing'>, hand: Hand): Side {
+  return hand === 'lead' ? -f.facing as Side : f.facing;
+}
+
 /** Minimum stamina needed to start a punch. Jabs stay throwable when nearly empty. */
 export function minStaminaFor(kind: PunchKind): number {
   return kind === 'jab' ? 4 : PUNCH_SPEC[kind].staminaCost * 0.5;
+}
+
+/** Every punch but the jab can be held into a haymaker. */
+export function canCharge(kind: PunchKind): boolean {
+  return kind !== 'jab';
 }
 
 /** Heavier punches whose windup a landed jab interrupts. */

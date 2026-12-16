@@ -1,8 +1,20 @@
+import { distance } from '../../core/vec2';
+import { advanceAlong } from './footwork';
+import { applyChip, applyCleanHit, isFlashKnockdown } from './damage';
+import { noteCleanHit } from './judges';
 import { handleKnockdown } from './knockdown';
-import { PUNCH_SPEC, isInterruptible, minStaminaFor } from './punches';
+import { PUNCH_SPEC, canCharge, handDamageMult, handSide, handWindupMult, isInterruptible, minStaminaFor } from './punches';
 import { addPoints } from './scoring';
 import {
   CANCEL_FRACTION,
+  HAYMAKER_DAMAGE_BONUS,
+  HAYMAKER_EXTRA_RECOVERY,
+  HAYMAKER_EXTRA_STAMINA,
+  HAYMAKER_GUARD_DRAIN_BONUS,
+  HAYMAKER_KNOCKBACK_BONUS,
+  HAYMAKER_MAX_CHARGE,
+  HAYMAKER_MIN_CHARGE,
+  HAYMAKER_POINTS_BONUS,
   COMBO_CAP,
   COMBO_DAMAGE_STEP,
   COMBO_POINTS_STEP,
@@ -30,27 +42,28 @@ import {
   type BoxingEvent,
   type CounterKind,
   type FighterState,
+  type Hand,
   type PunchKind,
-  type Side,
   type StreetBoxingState,
+  type Target,
 } from './types';
 
 /** True during the early part of a punch's recovery, when it can be cancelled into a slip or a different punch. */
 export function inCancelWindow(f: FighterState): boolean {
   const atk = f.attack;
-  return atk !== null && atk.phase === 'recovery' && atk.timer >= PUNCH_SPEC[atk.kind].recovery * (1 - CANCEL_FRACTION);
+  return atk !== null && atk.phase === 'recovery' && atk.timer >= atk.recoveryTime * (1 - CANCEL_FRACTION);
 }
 
-/** A fighter can punch when free, or cancel early recovery into a *different* punch. */
-export function canStartPunch(f: FighterState, kind: PunchKind): boolean {
+/** A fighter can punch when free, or cancel early recovery into a *different* punch (kind or hand). */
+export function canStartPunch(f: FighterState, kind: PunchKind, hand: Hand): boolean {
   if (f.down || f.staggerTimer > 0) return false;
   if (f.stamina < minStaminaFor(kind)) return false;
   if (f.attack === null) return true;
-  return f.attack.kind !== kind && inCancelWindow(f);
+  return !(f.attack.kind === kind && f.attack.hand === hand) && inCancelWindow(f);
 }
 
-export function startPunch(f: FighterState, kind: PunchKind, side: Side, events: BoxingEvent[]): boolean {
-  if (!canStartPunch(f, kind)) return false;
+export function startPunch(f: FighterState, kind: PunchKind, hand: Hand, target: Target, events: BoxingEvent[]): boolean {
+  if (!canStartPunch(f, kind, hand)) return false;
   const spec = PUNCH_SPEC[kind];
   const tired = f.stamina < TIRED_STAMINA;
 
@@ -65,9 +78,23 @@ export function startPunch(f: FighterState, kind: PunchKind, side: Side, events:
   f.counterTimer = 0;
   f.counterKind = 'none';
 
-  const windupTime = spec.windup * f.windupMult * (tired ? TIRED_WINDUP_MULT : 1);
-  f.attack = { kind, phase: 'windup', timer: windupTime, windupTime, hitResolved: false, counterKind, side: kind === 'hook' ? side : 0, tired };
-  events.push({ kind: 'punch', fighter: f.id, punch: kind, counter: counterKind, side: f.attack.side });
+  const windupTime = spec.windup * handWindupMult(kind, hand) * f.windupMult * (tired ? TIRED_WINDUP_MULT : 1);
+  const side = kind === 'hook' ? handSide(f, hand) : 0;
+  f.attack = {
+    kind,
+    hand,
+    target,
+    phase: 'windup',
+    timer: windupTime,
+    windupTime,
+    hitResolved: false,
+    counterKind,
+    side,
+    tired,
+    charge: 0,
+    recoveryTime: spec.recovery,
+  };
+  events.push({ kind: 'punch', fighter: f.id, punch: kind, hand, target, counter: counterKind, side });
   return true;
 }
 
@@ -95,7 +122,8 @@ function resolveAttackHit(state: StreetBoxingState, attacker: FighterState, defe
   atk.hitResolved = true;
 
   const spec = PUNCH_SPEC[atk.kind];
-  const dist = Math.abs(attacker.pos - defender.pos);
+  const baseDamage = spec.damage * handDamageMult(atk.kind, atk.hand);
+  const dist = distance(attacker.pos, defender.pos);
 
   if (dist > spec.reach) {
     whiff(attacker, atk.kind);
@@ -134,13 +162,15 @@ function resolveAttackHit(state: StreetBoxingState, attacker: FighterState, defe
     return;
   }
 
-  // Held guard
-  if (defender.guarding) {
-    const chip = Math.max(1, Math.round(spec.damage * spec.guardChip * defender.chipMult));
-    defender.hp = Math.max(1, defender.hp - chip); // chip alone never knocks down
-    const drain = spec.guardStaminaDrain * (defender.onRopes ? ROPE_GUARD_DRAIN_MULT : 1);
+  // Held guard: high blocks head shots, low blocks body shots.
+  const body = atk.target === 'body';
+  if (defender.guarding && defender.guardLow === body) {
+    const power = 1 + HAYMAKER_DAMAGE_BONUS * atk.charge;
+    const chip = Math.max(1, Math.round(baseDamage * power * spec.guardChip * defender.chipMult));
+    applyChip(defender, chip);
+    const drain = spec.guardStaminaDrain * (1 + HAYMAKER_GUARD_DRAIN_BONUS * atk.charge) * (defender.onRopes ? ROPE_GUARD_DRAIN_MULT : 1);
     defender.stamina = Math.max(0, defender.stamina - drain);
-    defender.pos += attacker.facing * spec.knockback * 0.45;
+    advanceAlong(defender, attacker, -spec.knockback * 0.45);
     attacker.comboCount = 0;
     attacker.comboTimer = 0;
     const guardBreak = defender.stamina <= 0;
@@ -152,19 +182,24 @@ function resolveAttackHit(state: StreetBoxingState, attacker: FighterState, defe
     } else {
       addPoints(state, attacker.id, Math.round(spec.points * 0.25));
     }
-    events.push({ kind: 'block', attacker: attacker.id, defender: defender.id, punch: atk.kind, chip, guardBreak });
+    events.push({ kind: 'block', attacker: attacker.id, defender: defender.id, punch: atk.kind, target: atk.target, chip, guardBreak, charge: atk.charge });
     return;
   }
 
   // Clean hit
   const isStaggerPunish = defender.staggerTimer > 0;
   const counter: CounterKind = atk.counterKind !== 'none' ? atk.counterKind : isStaggerPunish ? 'parry' : 'none';
+  // A jab breaks a heavy windup; any clean shot breaks a haymaker being charged.
+  const defAtk = defender.attack;
   const interrupt =
-    atk.kind === 'jab' && defender.attack !== null && defender.attack.phase === 'windup' && isInterruptible(defender.attack.kind);
+    defAtk !== null &&
+    (defAtk.phase === 'charge' || (atk.kind === 'jab' && defAtk.phase === 'windup' && isInterruptible(defAtk.kind)));
+  const brokeCharge = interrupt && defAtk.phase === 'charge';
   if (interrupt) defender.attack = null;
 
-  // Only varied punches build a combo: repeating the last punch starts a new chain.
-  const chain = attacker.comboTimer > 0 && attacker.comboKind !== atk.kind ? Math.min(attacker.comboCount, COMBO_CAP) : 0;
+  // Only varied punches build a combo: repeating the last punch (same kind and hand) starts a new chain.
+  const repeated = attacker.comboKind === atk.kind && attacker.comboHand === atk.hand;
+  const chain = attacker.comboTimer > 0 && !repeated ? Math.min(attacker.comboCount, COMBO_CAP) : 0;
 
   let mult = 1;
   if (counter === 'parry') mult = PARRY_COUNTER_MULT + attacker.counterBonus;
@@ -174,20 +209,24 @@ function resolveAttackHit(state: StreetBoxingState, attacker: FighterState, defe
   if (defender.onRopes) mult *= ROPE_DAMAGE_MULT;
   if (atk.tired) mult *= TIRED_DAMAGE_MULT;
   if (chain > 0) mult *= 1 + COMBO_DAMAGE_STEP * chain;
+  mult *= 1 + HAYMAKER_DAMAGE_BONUS * atk.charge;
 
-  const damage = Math.round(spec.damage * mult);
-  defender.hp = Math.max(0, defender.hp - damage);
+  const hpBefore = defender.hp;
+  const { damage, staminaDrain } = applyCleanHit(defender, baseDamage * mult, baseDamage, atk.target);
   defender.hurtTimer = 0.22;
-  defender.pos += attacker.facing * spec.knockback;
+  advanceAlong(defender, attacker, -spec.knockback * (1 + HAYMAKER_KNOCKBACK_BONUS * atk.charge));
 
   attacker.comboCount = chain + 1;
   attacker.comboKind = atk.kind;
+  attacker.comboHand = atk.hand;
   attacker.comboTimer = COMBO_WINDOW;
 
   let pts = spec.points + COMBO_POINTS_STEP * chain;
   if (counter === 'parry') pts += 55;
   else if (counter === 'slip') pts += 45;
   if (interrupt) pts += 25;
+  pts += Math.round(HAYMAKER_POINTS_BONUS * atk.charge);
+  noteCleanHit(state, attacker.id, atk.kind, atk.target, counter !== 'none' || atk.charge > 0);
   addPoints(state, attacker.id, pts);
 
   if (attacker.id === 'player') {
@@ -204,16 +243,20 @@ function resolveAttackHit(state: StreetBoxingState, attacker: FighterState, defe
     attacker: attacker.id,
     defender: defender.id,
     punch: atk.kind,
+    target: atk.target,
     damage,
+    staminaDrain,
     counter,
     interrupt,
+    charge: atk.charge,
     combo: attacker.comboCount,
     onRopes: defender.onRopes,
     slippedInto,
   });
 
-  if (defender.hp <= 0) {
-    handleKnockdown(state, attacker, defender, events);
+  const flash = defender.hp > 0 && isFlashKnockdown(hpBefore, defender.maxHp, counter, brokeCharge, atk.charge);
+  if (defender.hp <= 0 || flash) {
+    handleKnockdown(state, attacker, defender, events, flash);
   } else {
     registerHitTaken(defender, events);
   }
@@ -225,20 +268,46 @@ export function stepAttack(state: StreetBoxingState, attacker: FighterState, def
   const spec = PUNCH_SPEC[atk.kind];
 
   if (atk.phase === 'windup') {
-    attacker.pos += attacker.facing * (spec.lunge / atk.windupTime) * dt;
+    advanceAlong(attacker, defender, (spec.lunge / atk.windupTime) * dt);
   }
 
   atk.timer -= dt;
+  const held = atk.hand === 'lead' ? attacker.leadHeld : attacker.rearHeld;
+
+  if (atk.phase === 'charge') {
+    if (held && atk.timer > 0) return;
+    releaseCharge(attacker, atk);
+    resolveAttackHit(state, attacker, defender, events);
+    return;
+  }
   if (atk.timer > 0) return;
 
   if (atk.phase === 'windup') {
+    if (held && canCharge(atk.kind)) {
+      // Still holding the button when the windup ends: hold into a haymaker.
+      atk.phase = 'charge';
+      atk.timer = HAYMAKER_MAX_CHARGE;
+      events.push({ kind: 'haymaker-charge', fighter: attacker.id, punch: atk.kind });
+      return;
+    }
     atk.phase = 'active';
     atk.timer = spec.active;
     resolveAttackHit(state, attacker, defender, events);
   } else if (atk.phase === 'active') {
     atk.phase = 'recovery';
-    atk.timer = spec.recovery;
+    atk.timer = atk.recoveryTime;
   } else {
     attacker.attack = null;
   }
+}
+
+/** Fires a charged punch: a long enough charge becomes a haymaker that costs extra stamina and recovers slower. */
+function releaseCharge(attacker: FighterState, atk: NonNullable<FighterState['attack']>): void {
+  const spec = PUNCH_SPEC[atk.kind];
+  const held = HAYMAKER_MAX_CHARGE - Math.max(0, atk.timer);
+  atk.charge = held >= HAYMAKER_MIN_CHARGE ? Math.min(1, held / HAYMAKER_MAX_CHARGE) : 0;
+  attacker.stamina = Math.max(0, attacker.stamina - spec.staminaCost * HAYMAKER_EXTRA_STAMINA * atk.charge);
+  atk.recoveryTime = spec.recovery + HAYMAKER_EXTRA_RECOVERY * atk.charge;
+  atk.phase = 'active';
+  atk.timer = spec.active;
 }

@@ -49,6 +49,7 @@ export interface GameScene {
    * viewport aspect ratio; when present, cameraFocus and cameraViewSize are ignored.
    */
   cameraRig?(aspect: number): CameraShot;
+  onPause?(): void;
   dispose(): void;
 }
 
@@ -157,6 +158,7 @@ export class SceneManager {
     const next = open && !this.isInHub && !this.hud.resultOpen;
     if (next === this.pauseOpen) return;
     this.pauseOpen = next;
+    if (next) this.current.onPause?.();
     this.callbacks.onPauseChange?.(this.pauseOpen, this.activeGame);
   }
 
@@ -217,9 +219,12 @@ export class SceneManager {
       this.callbacks.onSceneChange?.({ id: this.current.id, role: this.currentRole });
     }
 
+    // Replays advance on frame time even when fixed updates are stopped.
+    if (this.pauseOpen) return;
     this.current.frameUpdate(frameDt);
     if (this.current.cameraRig) {
-      this.rig.frame(this.current.cameraRig(this.rig.aspect));
+      const shot = this.current.cameraRig(this.rig.aspect);
+      this.rig.frame(shot, shot.cut ?? false);
       this.rig.update(frameDt);
     } else {
       this.camera.follow(this.current.cameraFocus());

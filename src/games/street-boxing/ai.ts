@@ -1,12 +1,15 @@
-import { inCancelWindow } from './combat';
+import { Positioning } from './positioning';
+import { distance } from '../../core/vec2';
 import { PUNCH_SPEC } from './punches';
 import {
   IDLE_BOXER_INPUT,
   SLIP_STAMINA_COST,
+  TIRED_STAMINA,
   type BoxerInput,
   type ChallengerProfile,
   type FighterId,
   type FighterState,
+  type Hand,
   type PunchKind,
   type Side,
   type StreetBoxingState,
@@ -41,10 +44,15 @@ interface AttackPlan {
  */
 export class BoxerBrain {
   private seed: number;
+  private readonly positioning = new Positioning();
   private attackCooldown = 0.75;
   private guardHoldTimer = 0;
+  /** The held guard is low, set when the AI read an incoming body shot. */
+  private guardLow = false;
   private retreatTimer = 0;
   private reacted = false;
+  /** Already answered the foe's current haymaker charge. */
+  private chargeReacted = false;
   private windupAge = 0;
   private pendingParry = false;
   private plan: AttackPlan | null = null;
@@ -53,6 +61,9 @@ export class BoxerBrain {
   private lastFoeKind: PunchKind | null = null;
   private foeRepeats = 0;
   private readMemory = 0;
+  /** Hand of the AI's last punch; hooks and uppercuts alternate hands from it. */
+  private charging: Hand | null = null;
+  private lastHand: Hand = 'rear';
 
   constructor(
     seed = 1337,
@@ -69,8 +80,11 @@ export class BoxerBrain {
   }
 
   private reset(): void {
+    this.positioning.reset();
     this.guardHoldTimer = 0;
+    this.guardLow = false;
     this.reacted = false;
+    this.chargeReacted = false;
     this.windupAge = 0;
     this.pendingParry = false;
     this.plan = null;
@@ -78,27 +92,19 @@ export class BoxerBrain {
     this.lastFoeKind = null;
     this.foeRepeats = 0;
     this.readMemory = 0;
+    this.charging = null;
+    this.lastHand = 'rear';
   }
 
-  /** Raw inputs that make the sim throw `kind`. Hooks need a slip; falls back to a jab if one isn't available. */
-  private press(me: FighterState, kind: PunchKind, input: BoxerInput): void {
-    if (kind === 'hook') {
-      if (me.slipTimer > 0) {
-        input.jab = true;
-      } else if (me.slipCooldown <= 0 && me.stamina >= SLIP_STAMINA_COST + PUNCH_SPEC.hook.staminaCost * 0.5) {
-        input.slip = (this.rand() < 0.5 ? -1 : 1) as Side;
-        input.jab = true;
-      } else {
-        input.jab = true;
-      }
-    } else if (kind === 'uppercut') {
-      input.guardHeld = true;
-      input.straight = true;
-    } else if (kind === 'straight') {
-      input.straight = true;
-    } else {
-      input.jab = true;
-    }
+  /** Raw inputs that make the sim throw `kind`. Hooks and uppercuts come from the hand opposite the last punch. */
+  private press(kind: PunchKind, input: BoxerInput): void {
+    const hand: Hand = kind === 'jab' ? 'lead' : kind === 'straight' ? 'rear' : this.lastHand === 'lead' ? 'rear' : 'lead';
+    input.hookMod = kind === 'hook';
+    input.guardHeld = kind === 'uppercut';
+    input.bodyMod = false;
+    if (hand === 'lead') input.lead = true;
+    else input.rear = true;
+    this.lastHand = hand;
   }
 
   private pickKind(prof: ChallengerProfile, foe: FighterState): PunchKind {
@@ -128,7 +134,7 @@ export class BoxerBrain {
     const me = this.side === 'opponent' ? state.opponent : state.player;
     const foe = this.side === 'opponent' ? state.player : state.opponent;
     const prof = this.profileOverride ?? state.challenger;
-    const dist = Math.abs(me.pos - foe.pos);
+    const dist = distance(me.pos, foe.pos);
     const input: BoxerInput = { ...IDLE_BOXER_INPUT };
 
     if (me.down || me.staggerTimer > 0) {
@@ -136,20 +142,50 @@ export class BoxerBrain {
       return input;
     }
 
+    const circle = this.positioning.decide(me, foe, prof.reactionDelay, dt, () => this.rand());
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     this.guardHoldTimer = Math.max(0, this.guardHoldTimer - dt);
     this.retreatTimer = Math.max(0, this.retreatTimer - dt);
     input.guardHeld = this.guardHoldTimer > 0;
+    input.bodyMod = input.guardHeld && this.guardLow;
+
+    if (this.charging && me.attack?.hand === this.charging &&
+        (me.attack.phase === 'windup' || me.attack.phase === 'charge')) {
+      input.leadHeld = this.charging === 'lead';
+      input.rearHeld = this.charging === 'rear';
+      return input;
+    }
+    this.charging = null;
 
     // 1. React to an incoming windup, but only after the reaction delay.
     const foeAtk = foe.attack;
-    const foeWinding = foeAtk !== null && foeAtk.phase === 'windup';
+    const foeWinding = foeAtk !== null && (foeAtk.phase === 'windup' || foeAtk.phase === 'charge');
     this.readMemory = Math.max(0, this.readMemory - dt);
     if (this.readMemory <= 0) this.foeRepeats = 0;
     if (!foeWinding) {
       this.reacted = false;
+      this.chargeReacted = false;
       this.windupAge = 0;
       this.pendingParry = false;
+    } else if (foeAtk.phase === 'charge') {
+      // A haymaker is loading: its release time is unknown, so no parry. Break it with a jab, or cover up / back off.
+      this.pendingParry = false;
+      if (!this.chargeReacted) {
+        this.chargeReacted = true;
+        const roll = this.rand();
+        if (dist <= PUNCH_SPEC.jab.reach && me.attack === null && me.dazeTimer <= 0 && roll < 0.3 + prof.aggression * 0.4) {
+          this.press('jab', input);
+          return input;
+        }
+        if (roll < 0.3 + prof.aggression * 0.4 + prof.guardChance) {
+          this.guardHoldTimer = foeAtk.timer + 0.2;
+          this.guardLow = foeAtk.target === 'body';
+          input.guardHeld = true;
+          input.bodyMod = this.guardLow;
+        } else {
+          this.retreatTimer = foeAtk.timer + 0.3;
+        }
+      }
     } else {
       if (this.windupAge === 0) {
         // New windup: count repeats of the same punch so spam gets read.
@@ -173,10 +209,12 @@ export class BoxerBrain {
           input.guardHeld = false;
           this.guardHoldTimer = 0;
         } else if (foeAtk.kind === 'uppercut' && dist <= PUNCH_SPEC.jab.reach && me.attack === null && roll < 0.5 + prof.aggression * 0.3) {
-          input.jab = true; // interrupt the slow uppercut
+          this.press('jab', input); // interrupt the slow uppercut
         } else if (roll < prof.parryChance + prof.slipChance + prof.guardChance) {
           this.guardHoldTimer = 0.36 + this.rand() * 0.22;
+          this.guardLow = foeAtk.target === 'body';
           input.guardHeld = true;
+          input.bodyMod = this.guardLow;
         }
       }
       if (this.pendingParry && foeAtk.timer <= PARRY_TAP_LEAD) {
@@ -187,19 +225,31 @@ export class BoxerBrain {
       }
     }
 
-    const busyDefending = input.guardHeld || input.slip !== 0 || input.jab || this.pendingParry;
+    const busyDefending = input.guardHeld || input.slip !== 0 || input.lead || this.pendingParry;
+
+    // Faster readers mix targets more often and commit to more power shots.
+    const skill = Math.max(0, Math.min(1, (0.22 - prof.reactionDelay) / 0.12));
+    const attack = (kind: PunchKind, single: boolean) => {
+      this.press(kind, input);
+      const exposedBody = foe.guarding && !foe.guardLow;
+      input.bodyMod = !foe.guardLow && foe.dazeTimer <= 0 &&
+        this.rand() < (exposedBody ? 0.55 : 0.12) + skill * 0.25;
+      if (single && kind !== 'jab' && me.stamina >= PUNCH_SPEC[kind].staminaCost * 1.5 &&
+          (foe.dazeTimer > 0 || foe.stamina < TIRED_STAMINA) && this.rand() < 0.25 + skill * 0.5) {
+        this.charging = this.lastHand;
+      }
+    };
 
     // 2. Continue a combo string through the cancel window.
     if (!busyDefending && this.comboQueue.length > 0) {
       const next = this.comboQueue[0];
       const atk = me.attack;
       const sameKindWait = atk !== null && atk.kind === next && atk.timer > 0.15;
-      // A hook needs its slip, which only cancels early recovery.
-      const ready = atk === null || (next === 'hook' ? inCancelWindow(me) : atk.phase === 'recovery' && !sameKindWait);
+      const ready = atk === null || (atk.phase === 'recovery' && !sameKindWait);
       if (dist > PUNCH_SPEC[next].reach + 0.3) {
         this.comboQueue = [];
       } else if (ready) {
-        this.press(me, next, input);
+        attack(next, false);
         this.comboQueue.shift();
         return input;
       }
@@ -214,9 +264,17 @@ export class BoxerBrain {
           : me.stamina >= PUNCH_SPEC.straight.staminaCost
             ? 'straight'
             : 'jab';
-      this.press(me, kind, input);
+      attack(kind, true);
       this.plan = null;
       this.attackCooldown = prof.cadenceMin + this.rand() * (prof.cadenceMax - prof.cadenceMin);
+      return input;
+    }
+
+    // Give regeneration a chance without retreating forever at a reduced ceiling.
+    if (!opening && !busyDefending && !me.attack && !me.onRopes && me.hpCeiling < me.maxHp * 0.75 &&
+        me.hpCeiling - me.hp > 8 - 4 * skill) {
+      input.circle = circle;
+      input.forward = dist < PUNCH_SPEC.straight.reach + 0.4 ? -1 : 0;
       return input;
     }
 
@@ -235,7 +293,7 @@ export class BoxerBrain {
         this.plan.age += dt;
         const first = this.plan.kinds[0];
         if (dist <= PUNCH_SPEC[first].reach - 0.12) {
-          this.press(me, first, input);
+          attack(first, this.plan.kinds.length === 1);
           this.comboQueue = this.plan.kinds.slice(1);
           this.plan = null;
           this.attackCooldown = prof.cadenceMin + this.rand() * (prof.cadenceMax - prof.cadenceMin);
@@ -248,9 +306,13 @@ export class BoxerBrain {
 
     // 5. Footwork.
     if (me.attack === null && me.slipTimer <= 0) {
+      input.circle = circle;
       const planReach = this.plan ? PUNCH_SPEC[this.plan.kinds[0]].reach - 0.15 : Infinity;
-      if (me.onRopes) input.forward = 1;
-      else if (me.stamina < 22 || this.retreatTimer > 0) input.forward = -1;
+      if (me.onRopes) {
+        // Pivot along the ropes when the opponent blocks a direct step toward center.
+        if (!circle && dist < prof.preferredRange) input.circle = this.lastHand === 'rear' ? 1 : -1;
+        input.forward = dist < prof.preferredRange ? 0.45 : 1;
+      } else if (me.stamina < 22 || this.retreatTimer > 0) input.forward = -1;
       else if (dist > Math.min(prof.preferredRange + 0.25, planReach)) input.forward = 1;
       else if (dist < prof.preferredRange - 0.35 && foe.staggerTimer <= 0 && !this.plan) input.forward = -0.7;
     }

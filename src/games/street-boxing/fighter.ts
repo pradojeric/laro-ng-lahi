@@ -1,16 +1,12 @@
 import { inCancelWindow, startPunch } from './combat';
+import { healBetweenRounds } from './damage';
 import {
-  DAZE_MOVE_FACTOR,
-  GUARD_MOVE_FACTOR,
   INPUT_BUFFER,
   MAX_STAMINA,
-  MOVE_SPEED,
   PARRY_COOLDOWN,
   PARRY_WHIFF_COOLDOWN,
   PARRY_WHIFF_GUARD_LOCK,
   PARRY_WINDOW,
-  RING_HALF,
-  ROPE_ZONE,
   SLIP_COOLDOWN,
   SLIP_DURATION,
   SLIP_STAMINA_COST,
@@ -22,8 +18,9 @@ import {
   type BoxingEvent,
   type FighterId,
   type FighterState,
+  type Hand,
   type PunchKind,
-  type Side,
+  type Target,
 } from './types';
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -35,6 +32,7 @@ function clearCombatTimers(f: FighterState): void {
   f.attack = null;
   f.buffered = null;
   f.guarding = false;
+  f.guardLow = false;
   f.wasGuardHeld = false;
   f.guardHeldTime = 0;
   f.guardLockTimer = 0;
@@ -49,6 +47,7 @@ function clearCombatTimers(f: FighterState): void {
   f.counterKind = 'none';
   f.comboCount = 0;
   f.comboKind = null;
+  f.comboHand = null;
   f.comboTimer = 0;
   f.hitStreak = 0;
   f.hitStreakTimer = 0;
@@ -56,16 +55,20 @@ function clearCombatTimers(f: FighterState): void {
   f.dazeImmunity = 0;
   f.down = false;
   f.moveDir = 0;
+  f.leadHeld = false;
+  f.rearHeld = false;
 }
 
 export function createFighter(id: FighterId, maxHp: number): FighterState {
   const isPlayer = id === 'player';
   const f = {
     id,
-    pos: isPlayer ? START_OFFSET : -START_OFFSET,
+    pos: { x: 0, z: isPlayer ? START_OFFSET : -START_OFFSET },
     facing: isPlayer ? -1 : 1,
     hp: maxHp,
     maxHp,
+    hpCeiling: maxHp,
+    sinceHit: 0,
     stamina: MAX_STAMINA,
     maxStamina: MAX_STAMINA,
     onRopes: false,
@@ -80,9 +83,10 @@ export function createFighter(id: FighterId, maxHp: number): FighterState {
   return f;
 }
 
-export function resetFighterForRound(f: FighterState, healAmount: number, keepKnockdowns: boolean): void {
-  f.pos = f.id === 'player' ? START_OFFSET : -START_OFFSET;
-  f.hp = Math.min(f.maxHp, f.hp + healAmount);
+/** `ceilingHeal` restores the damage ceiling (Infinity for a fresh fight). */
+export function resetFighterForRound(f: FighterState, healAmount: number, ceilingHeal: number, keepKnockdowns: boolean): void {
+  f.pos = { x: 0, z: f.id === 'player' ? START_OFFSET : -START_OFFSET };
+  healBetweenRounds(f, healAmount, ceilingHeal);
   f.stamina = f.maxStamina;
   f.onRopes = false;
   f.roundKnockdowns = 0;
@@ -134,21 +138,29 @@ export function stepFighterTimers(f: FighterState, dt: number, events: BoxingEve
   }
 }
 
-/** Maps raw buttons + current state to a punch: slip → hook from the slip side, guard + straight → uppercut. */
-export function resolvePressedPunch(f: FighterState, input: BoxerInput): { kind: PunchKind; side: Side } | null {
-  if (!input.jab && !input.straight) return null;
-  if (f.slipTimer > 0 && f.slipDir !== 0) return { kind: 'hook', side: f.slipDir };
-  if (input.straight && input.guardHeld) return { kind: 'uppercut', side: 0 };
-  return { kind: input.jab ? 'jab' : 'straight', side: 0 };
+/**
+ * Maps raw buttons + current state to a punch. The button picks the hand; hook modifier or a slip
+ * makes it a hook from that hand's side, a held guard makes it an uppercut, otherwise lead = jab, rear = straight.
+ */
+export function resolvePressedPunch(f: FighterState, input: BoxerInput): { kind: PunchKind; hand: Hand; target: Target } | null {
+  if (!input.lead && !input.rear) return null;
+  const hand: Hand = input.lead ? 'lead' : 'rear';
+  const target: Target = input.bodyMod ? 'body' : 'head';
+  if (input.hookMod || (f.slipTimer > 0 && f.slipDir !== 0)) return { kind: 'hook', hand, target };
+  if (input.guardHeld) return { kind: 'uppercut', hand, target };
+  return { kind: hand === 'lead' ? 'jab' : 'straight', hand, target };
 }
 
 export function applyFighterInputs(f: FighterState, input: BoxerInput, dt: number, events: BoxingEvent[]): void {
+  f.leadHeld = input.leadHeld;
+  f.rearHeld = input.rearHeld;
   const guardEdge = input.guardHeld && !f.wasGuardHeld;
   f.wasGuardHeld = input.guardHeld;
   f.guardHeldTime = input.guardHeld ? f.guardHeldTime + dt : 0;
 
   if (f.down || f.staggerTimer > 0) {
     f.guarding = false;
+    f.guardLow = false;
     f.moveDir = 0;
     f.buffered = null;
     return;
@@ -166,6 +178,7 @@ export function applyFighterInputs(f: FighterState, input: BoxerInput, dt: numbe
   } else {
     f.guarding = false;
   }
+  f.guardLow = f.guarding && input.bodyMod;
 
   // Slip (cancels guard and early punch recovery, so slip → hook chains work)
   const slipFree = f.attack === null || inCancelWindow(f);
@@ -184,52 +197,16 @@ export function applyFighterInputs(f: FighterState, input: BoxerInput, dt: numbe
   // Punches: buffer the press, fire on the first tick the fighter can act.
   const pressed = resolvePressedPunch(f, input);
   if (pressed) f.buffered = { ...pressed, timer: INPUT_BUFFER };
-  if (f.buffered && startPunch(f, f.buffered.kind, f.buffered.side, events)) {
+  if (f.buffered && startPunch(f, f.buffered.kind, f.buffered.hand, f.buffered.target, events)) {
     f.buffered = null;
   }
 
-  // 1D footwork (disabled during punches and slips; no backing through the ropes)
-  let forward = clamp(input.forward, -1, 1);
-  if (f.onRopes && forward < 0) forward = 0;
-  if (f.attack === null && f.slipTimer <= 0 && Math.abs(forward) > 0.05) {
-    const speed = MOVE_SPEED * (f.guarding ? GUARD_MOVE_FACTOR : 1) * (dazed ? DAZE_MOVE_FACTOR : 1);
-    f.pos += f.facing * forward * speed * dt;
-    f.moveDir = forward;
-  } else {
-    f.moveDir = 0;
-  }
+  const blocked = f.attack !== null || f.slipTimer > 0 || (f.onRopes && input.forward < 0);
+  f.moveDir = blocked ? 0 : clamp(input.forward, -1, 1);
 
   // Stamina regen when not punching, guarding, or slipping
   if (f.attack === null && !f.guarding && f.slipTimer <= 0 && f.staminaRegenDelay <= 0) {
     const rate = (f.moveDir < -0.1 ? STAMINA_REGEN_BACK : STAMINA_REGEN) * f.regenMult;
     f.stamina = Math.min(f.maxStamina, f.stamina + rate * dt);
   }
-}
-
-/** True when the ring edge behind the fighter is within the rope zone. */
-export function updateRopes(f: FighterState): void {
-  f.onRopes = f.pos * -f.facing >= RING_HALF - ROPE_ZONE;
-}
-
-export function resolveRingBounds(player: FighterState, opponent: FighterState, minSpacing: number): void {
-  player.pos = clamp(player.pos, -RING_HALF, RING_HALF);
-  opponent.pos = clamp(opponent.pos, -RING_HALF, RING_HALF);
-
-  // Keep player on the positive side of the opponent with at least minSpacing.
-  const gap = player.pos - opponent.pos;
-  if (gap < minSpacing) {
-    const push = (minSpacing - gap) * 0.5;
-    player.pos = clamp(player.pos + push, -RING_HALF, RING_HALF);
-    opponent.pos = clamp(opponent.pos - push, -RING_HALF, RING_HALF);
-    const remaining = minSpacing - (player.pos - opponent.pos);
-    if (remaining > 0) {
-      if (player.pos >= RING_HALF - 0.001) {
-        opponent.pos = clamp(player.pos - minSpacing, -RING_HALF, RING_HALF);
-      } else {
-        player.pos = clamp(opponent.pos + minSpacing, -RING_HALF, RING_HALF);
-      }
-    }
-  }
-  updateRopes(player);
-  updateRopes(opponent);
 }

@@ -1,3 +1,5 @@
+import { advanceAlong } from './footwork';
+import { getUpHp } from './damage';
 import { defeatChallenger } from './gauntlet';
 import { addPoints } from './scoring';
 import {
@@ -7,7 +9,6 @@ import {
   KNOCKDOWNS_FOR_TKO,
   KNOCKDOWN_COUNT_TIME,
   KNOCKDOWN_MIN_DOWN,
-  RING_HALF,
   ROUND_KNOCKDOWNS_FOR_TKO,
   START_OFFSET,
   type BoxerInput,
@@ -44,7 +45,13 @@ function finishFight(state: StreetBoxingState, loser: FighterState, reason: 'ko'
   state.winReason = reason;
 }
 
-export function handleKnockdown(state: StreetBoxingState, attacker: FighterState, defender: FighterState, events: BoxingEvent[]): void {
+export function handleKnockdown(
+  state: StreetBoxingState,
+  attacker: FighterState,
+  defender: FighterState,
+  events: BoxingEvent[],
+  flash = false,
+): void {
   defender.down = true;
   defender.attack = null;
   defender.buffered = null;
@@ -52,14 +59,14 @@ export function handleKnockdown(state: StreetBoxingState, attacker: FighterState
   defender.slipTimer = 0;
   defender.slipDir = 0;
   defender.dazeTimer = 0;
-  defender.pos = Math.max(-RING_HALF, Math.min(RING_HALF, defender.pos + attacker.facing * 0.75));
+  advanceAlong(defender, attacker, -0.75);
   defender.knockdownsTaken += 1;
   defender.roundKnockdowns += 1;
   addPoints(state, attacker.id, 150);
   if (attacker.id === 'player') state.knockdownsScored += 1;
 
   const ko = endsFight(state, defender);
-  events.push({ kind: 'knockdown', defender: defender.id, attacker: attacker.id, ko });
+  events.push({ kind: 'knockdown', defender: defender.id, attacker: attacker.id, ko, flash });
   if (ko) {
     finishFight(state, defender, defender.knockdownsTaken >= KNOCKDOWNS_FOR_TKO ? 'tko' : 'ko', events);
     return;
@@ -79,10 +86,11 @@ export function handleKnockdown(state: StreetBoxingState, attacker: FighterState
 
 function getUp(state: StreetBoxingState, downed: FighterState, hpFrac: number, events: BoxingEvent[]): void {
   downed.down = false;
-  downed.hp = Math.max(1, Math.round(downed.maxHp * hpFrac));
+  downed.hp = getUpHp(downed, hpFrac);
+  downed.sinceHit = 0;
   downed.stamina = downed.maxStamina;
   for (const f of [state.player, state.opponent]) {
-    f.pos = f.id === 'player' ? START_OFFSET : -START_OFFSET;
+    f.pos = { x: 0, z: f.id === 'player' ? START_OFFSET : -START_OFFSET };
     f.attack = null;
     f.buffered = null;
     f.slipTimer = 0;
@@ -116,7 +124,7 @@ export function stepKnockdown(state: StreetBoxingState, playerInput: BoxerInput,
   if (kd.who === 'player') {
     const guardEdge = playerInput.guardHeld && !downed.wasGuardHeld;
     downed.wasGuardHeld = playerInput.guardHeld;
-    if (playerInput.jab || playerInput.straight || guardEdge) kd.mashes += 1;
+    if (playerInput.lead || playerInput.rear || guardEdge) kd.mashes += 1;
     if (kd.mashes >= kd.required && kd.elapsed >= KNOCKDOWN_MIN_DOWN) {
       getUp(state, downed, baseHp * (1 - 0.4 * Math.min(1, kd.elapsed / KNOCKDOWN_COUNT_TIME)), events);
       return;

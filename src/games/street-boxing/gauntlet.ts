@@ -1,8 +1,11 @@
+import { raiseMaxHp } from './damage';
+import { startJudgedFight } from './judges';
 import { createFighter, resetFighterForRound } from './fighter';
 import { GAUNTLET_CHALLENGERS, PERK_IDS, challengerLabel } from './roster';
 import {
   GAUNTLET_HEAL,
   GAUNTLET_ROUND_TIME,
+  MAX_STAMINA,
   NEXT_CHALLENGER_TIME,
   PERK_CHOICE_TIME,
   type BoxingEvent,
@@ -16,7 +19,7 @@ function rand(state: StreetBoxingState): number {
 }
 
 /** Current challenger is beaten: finish the run or announce the next fighter. */
-export function defeatChallenger(state: StreetBoxingState, events: BoxingEvent[]): void {
+export function defeatChallenger(state: StreetBoxingState, events: BoxingEvent[], byDecision = false): void {
   state.challengersDefeated += 1;
   const nextIdx = state.challengerIndex + 1;
   if (nextIdx >= GAUNTLET_CHALLENGERS.length) {
@@ -28,7 +31,12 @@ export function defeatChallenger(state: StreetBoxingState, events: BoxingEvent[]
   }
   state.phase = 'next-challenger';
   state.phaseTimer = NEXT_CHALLENGER_TIME;
-  events.push({ kind: 'challenger-defeated', challengerIndex: state.challengerIndex, nextName: challengerLabel(GAUNTLET_CHALLENGERS[nextIdx]) });
+  events.push({
+    kind: 'challenger-defeated',
+    challengerIndex: state.challengerIndex,
+    nextName: challengerLabel(GAUNTLET_CHALLENGERS[nextIdx]),
+    byDecision,
+  });
 }
 
 /** Draws up to 3 perks the player does not own yet and opens the choice. */
@@ -52,8 +60,7 @@ function applyPerk(state: StreetBoxingState, perk: PerkId): void {
   const p = state.player;
   switch (perk) {
     case 'iron-chin':
-      p.maxHp += 20;
-      p.hp += 20;
+      raiseMaxHp(p, 20);
       break;
     case 'quick-hands':
       p.windupMult *= 0.88;
@@ -68,7 +75,7 @@ function applyPerk(state: StreetBoxingState, perk: PerkId): void {
       p.chipMult *= 0.5;
       break;
     case 'hometown-crowd':
-      p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.15));
+      p.hp = Math.min(p.hpCeiling, p.hp + Math.round(p.maxHp * 0.15));
       break;
   }
 }
@@ -88,13 +95,15 @@ export function choosePerk(state: StreetBoxingState, index: number): BoxingEvent
 
 export function startNextChallenger(state: StreetBoxingState, events: BoxingEvent[]): void {
   state.challengerIndex += 1;
-  state.round = state.challengerIndex + 1;
+  state.round = 1;
   state.challenger = GAUNTLET_CHALLENGERS[state.challengerIndex];
   state.timeLeft = GAUNTLET_ROUND_TIME;
   state.boutPlayerPoints = 0;
   state.boutOpponentPoints = 0;
-  resetFighterForRound(state.player, GAUNTLET_HEAL, true);
+  state.player.maxStamina = MAX_STAMINA; // body-shot damage lasts one fight, not the whole run
+  resetFighterForRound(state.player, GAUNTLET_HEAL, Infinity, true); // a new fight: the damage ceiling resets
   state.opponent = createFighter('opponent', state.challenger.maxHp);
+  startJudgedFight(state);
   state.phase = 'fighting';
   events.push({ kind: 'bell' });
 }

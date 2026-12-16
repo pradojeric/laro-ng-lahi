@@ -76,7 +76,7 @@ export const GAME_CATALOG: Record<GameId, GameInfo> = {
     color: 0xd62828,
     roles: {
       standard: { label: '1v1 Bout', blurb: '3-round Boksing sa Kanto. Control range, slip punches, parry for counters, and win by KO or decision.' },
-      it: { label: 'Barangay Gauntlet', blurb: 'Climb through 4 escalating street challengers in single-round KO bouts to claim the barangay belt.' },
+      it: { label: 'Barangay Gauntlet', blurb: 'Face 4 challengers in 2-round fights. Win by knockout or decision. A draw also advances you.' },
     },
   },
 };

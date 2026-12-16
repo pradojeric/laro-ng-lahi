@@ -725,3 +725,88 @@ html[data-reduced-motion="true"] .title-screen .title-start {
     bottom: 64px;
   }
 }
+
+/* Keep the broadcast camera's overhead meters clear of the boxing controls. */
+#hud[data-game="street-boxing"] {
+  .hud-status {
+    top: 10px;
+    left: 10px;
+    width: min(350px, 33vw);
+    padding: 7px 10px;
+    font-size: 13px;
+    line-height: 1.28;
+  }
+
+  .hud-status strong { font-size: 16px; }
+  .hud-actions { bottom: 42px; width: min(760px, 95vw); justify-content: center; gap: 8px; }
+  .hud-actions:has([data-action-id="away"]) {
+    width: min(1120px, 97vw);
+    gap: 6px;
+  }
+  .hud-actions:has([data-action-id="away"]) .hud-action-btn { padding: 6px; }
+  .hud-actions:has([data-action-id="away"]) .hud-action-label { font-size: 14px; }
+  .hud-action-btn { flex: 1 1 0; min-width: 0; max-width: 200px; padding: 6px 9px; gap: 3px; }
+  .hud-action-top { gap: 3px; }
+  .hud-action-cd { margin-top: auto; }
+  .hud-help { width: max-content; max-width: 97vw; bottom: 6px; font-size: 12px; text-align: center; }
+  .hud-toast, .hud-banner {
+    max-width: 30vw;
+    width: max-content;
+    white-space: normal;
+    text-align: center;
+    padding: 6px 12px;
+    font-size: 17px;
+  }
+  .hud-toast { top: 70px; }
+  .hud-result-card { min-width: 0; width: min(440px, 93vw); max-height: 94dvh; overflow: auto; }
+
+  @media (max-width: 900px), (max-height: 540px) {
+    .hud-help { display: none; }
+    .hud-actions { bottom: max(12px, env(safe-area-inset-bottom)); gap: 5px; }
+    .hud-action-btn { min-height: 48px; padding: 6px 3px; align-items: center; touch-action: none; }
+    .hud-action-top { justify-content: center; }
+    .hud-action-label { font-size: 14px; }
+    .hud-action-hint { display: block; font-size: 10px; }
+    .hud-status { font-size: 12px; }
+  }
+
+  @media (max-width: 1040px) {
+    .hud-actions:has([data-action-id="away"]) .hud-action-key { display: none; }
+    .hud-actions:has([data-action-id="away"]) .hud-action-top { justify-content: center; }
+  }
+
+  @media (max-width: 660px) {
+    .hud-actions:has([data-action-id="away"]) {
+      display: grid;
+      grid-template-columns: repeat(20, 1fr);
+      gap: 5px 0;
+    }
+    .hud-actions:has([data-action-id="away"]) .hud-action-btn {
+      grid-column: span 4;
+      margin: 0 2px;
+      padding: 4px 1px;
+    }
+    .hud-actions:has([data-action-id="away"]) .hud-action-btn:nth-child(-n+4) { grid-column: span 5; }
+    .hud-actions:has([data-action-id="away"]) .hud-action-label { font-size: clamp(11px, 3.4vw, 14px); }
+    .hud-actions:has([data-action-id="away"]) .hud-action-btn:nth-child(-n+4) .hud-action-cd { display: none; }
+    &:has([data-action-id="away"]) .hud-toast { bottom: 150px; }
+
+    .hud-status { top: 62px; width: calc(100% - 20px); }
+    .hud-status strong { display: none; }
+    .hud-action-key { display: none; }
+    .hud-action-label { font-size: clamp(11px, 3.4vw, 14px); }
+    .hud-banner, .hud-toast { left: 10px; top: 10px; transform: none; max-width: calc(100vw - 165px); font-size: 13px; padding: 5px 8px; }
+    .hud-toast { top: auto; bottom: 104px; left: 50%; transform: translateX(-50%); max-width: 92vw; }
+    .hud-result-card { padding: 16px; }
+    .hud-result-card h2 { font-size: 24px; }
+  }
+
+  @media (max-height: 540px) {
+    .hud-status { top: 6px; left: 6px; width: 31vw; min-width: 0; padding: 4px; font-size: 11px; }
+    .hud-status strong, .hud-status > div:nth-of-type(3), .hud-status > div:nth-of-type(4),
+    .hud-action-hint { display: none; }
+    .hud-action-btn { min-height: 44px; }
+    .hud-banner, .hud-toast { left: 50%; transform: translateX(-50%); top: 6px; bottom: auto; font-size: 12px; max-width: 30vw; }
+    .hud-toast { top: 48px; }
+  }
+}

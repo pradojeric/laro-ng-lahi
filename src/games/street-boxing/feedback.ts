@@ -1,4 +1,5 @@
 import type { SceneContext } from '../../core/scene-manager';
+import { cardText, decisionText } from './judges';
 import { PERKS } from './roster';
 import type { BoxingEvent, PunchKind, StreetBoxingState } from './types';
 import type { StreetBoxingView } from './view';
@@ -18,6 +19,11 @@ export function playStreetBoxingFeedback(
   switch (e.kind) {
     case 'punch': {
       ctx.audio.play('whoosh', isHeavy(e.punch) ? 0.85 : 0.55);
+      break;
+    }
+    case 'haymaker-charge': {
+      ctx.audio.play('whoosh', 0.4);
+      if (e.fighter === 'player') ctx.hud.toast('HAYMAKER! Release to throw');
       break;
     }
     case 'slip': {
@@ -68,15 +74,21 @@ export function playStreetBoxingFeedback(
       break;
     }
     case 'hit': {
-      const heavy = isHeavy(e.punch) || e.counter !== 'none' || e.combo >= 3;
-      view.onHit(e.defender, heavy, e.counter);
-      ctx.audio.play(heavy ? 'tag' : 'thud', heavy ? 0.95 : 0.72);
-      ctx.fx.shake(heavy ? 0.42 : 0.2);
-      if (heavy) ctx.fx.hitStop(0.06);
+      const haymaker = e.charge > 0;
+      const heavy = isHeavy(e.punch) || e.counter !== 'none' || e.combo >= 3 || haymaker;
+      view.onHit(e);
+      if (e.target === 'body') ctx.audio.play('thud', heavy ? 1 : 0.8);
+      else ctx.audio.play('tag', heavy ? 0.95 : 0.6);
+      if (haymaker) ctx.audio.play('clang', 0.5 + 0.4 * e.charge);
+      ctx.fx.shake(haymaker ? 0.45 + 0.25 * e.charge : heavy ? 0.42 : 0.2);
+      ctx.fx.hitStop(Math.min(0.14, 0.012 + e.damage * 0.003 + e.charge * 0.05));
 
       if (e.attacker === 'player') {
         ctx.hud.bump();
-        if (e.counter === 'parry') {
+        if (haymaker) {
+          ctx.hud.flash('gold');
+          ctx.hud.toast(`HAYMAKER ${PUNCH_NAME[e.punch]}! -${e.damage} HP`);
+        } else if (e.counter === 'parry') {
           ctx.hud.flash('gold');
           ctx.hud.toast(`PARRY COUNTER! -${e.damage} HP`);
         } else if (e.counter === 'slip') {
@@ -85,14 +97,18 @@ export function playStreetBoxingFeedback(
         } else if (e.interrupt) {
           ctx.hud.toast('Interrupted!');
         } else if (e.combo >= 2) {
-          ctx.hud.toast(`${e.combo}-HIT COMBO! ${PUNCH_NAME[e.punch]}`);
+          ctx.hud.toast(`${e.combo}-HIT COMBO! ${e.target === 'body' ? 'BODY ' : ''}${PUNCH_NAME[e.punch]}`);
+        } else if (e.target === 'body') {
+          ctx.hud.toast(`BODY ${PUNCH_NAME[e.punch]}! -${e.staminaDrain} STAMINA`);
         } else if (e.punch === 'uppercut' || e.punch === 'hook') {
           ctx.hud.toast(`${PUNCH_NAME[e.punch]}! -${e.damage} HP`);
         }
       } else {
         ctx.hud.flash('danger');
-        if (e.slippedInto) ctx.hud.toast('Slipped INTO the hook! Slip away from it.');
-        else if (e.onRopes) ctx.hud.toast('On the ropes! Step forward to escape!');
+        if (haymaker) ctx.hud.toast('Ate a HAYMAKER! Jab to break the next one.');
+        else if (e.slippedInto) ctx.hud.toast('Slipped INTO the hook! Slip away from it.');
+        else if (e.target === 'body') ctx.hud.toast(`Body shot! -${e.staminaDrain} stamina — guard low (Space + Ctrl)`);
+        else if (e.onRopes) ctx.hud.toast('On the ropes! Step in or circle out!');
       }
       break;
     }
@@ -100,15 +116,15 @@ export function playStreetBoxingFeedback(
       view.onKnockdown(e.defender);
       ctx.audio.play('tag', 1.0);
       ctx.audio.play(e.defender === 'opponent' ? 'win' : 'lose', 0.85);
-      ctx.fx.hitStop(0.16);
+      ctx.fx.hitStop(e.flash ? 0.2 : 0.16);
       ctx.fx.shake(0.68);
       if (e.defender === 'opponent') {
         ctx.hud.bump();
         ctx.hud.flash('gold');
-        ctx.hud.toast(e.ko ? 'KNOCKOUT!!' : 'KNOCKDOWN!');
+        ctx.hud.toast(e.flash ? (e.ko ? 'FLASH KNOCKOUT!!' : 'FLASH KNOCKDOWN!') : e.ko ? 'KNOCKOUT!!' : 'KNOCKDOWN!');
       } else {
         ctx.hud.flash('danger');
-        ctx.hud.toast(e.ko ? 'KNOCKED OUT!' : 'You are down! MASH J / K / Space to get up!');
+        ctx.hud.toast(e.ko ? 'KNOCKED OUT!' : 'KNOCKDOWN! Get up after the replay.');
       }
       break;
     }
@@ -145,13 +161,19 @@ export function playStreetBoxingFeedback(
     }
     case 'round-end': {
       ctx.audio.play('go', 0.85);
-      ctx.hud.toast(`End of Round ${e.round}! Get ready for Round ${e.nextRound}!`);
+      ctx.hud.toast(`End of Round ${e.round}! Cards: ${cardText(e.card)}`);
+      break;
+    }
+    case 'decision': {
+      ctx.audio.play('go', 0.85);
+      const verdict = e.decision.winner === null ? 'A DRAW' : e.decision.winner === 'player' ? 'YOU WIN' : 'THEY WIN';
+      ctx.hud.toast(`To the cards… ${verdict}! ${decisionText(e.decision)}`);
       break;
     }
     case 'challenger-defeated': {
       ctx.audio.play('point', 1.0);
       ctx.hud.flash('gold');
-      ctx.hud.toast(`KO! Next challenger: ${e.nextName}`);
+      ctx.hud.toast(`${e.byDecision ? 'Won on the cards!' : 'KO!'} Next challenger: ${e.nextName}`);
       break;
     }
     case 'bell': {

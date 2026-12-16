@@ -45,35 +45,35 @@ describe('street-boxing simulation', () => {
   it('enforces 1D ring bounds and minimum spacing so fighters always face each other without overlapping', () => {
     const state = createStreetBoxingState('bout');
     advance(state, 2, input({ forward: 1 }), input({ forward: 1 }));
-    expect(state.player.pos).toBeGreaterThan(state.opponent.pos);
+    expect(state.player.pos.z).toBeGreaterThan(state.opponent.pos.z);
     expect(fighterDistance(state)).toBeGreaterThanOrEqual(MIN_SPACING - 1e-4);
 
     advance(state, 3, input({ forward: -1 }), input({ forward: -1 }));
-    expect(state.player.pos).toBeLessThanOrEqual(RING_HALF);
-    expect(state.opponent.pos).toBeGreaterThanOrEqual(-RING_HALF);
+    expect(state.player.pos.z).toBeLessThanOrEqual(RING_HALF);
+    expect(state.opponent.pos.z).toBeGreaterThanOrEqual(-RING_HALF);
   });
 
   it('lands jab and straight punches when in range and whiffs when out of range', () => {
     const state = createStreetBoxingState('bout');
     // Start distance is 2.9 (> jab reach 2.15 and straight reach 2.68)
-    stepStreetBoxing(state, input({ jab: true }), IDLE_BOXER_INPUT, 1 / 60);
+    stepStreetBoxing(state, input({ lead: true }), IDLE_BOXER_INPUT, 1 / 60);
     const whiffEvents = advance(state, 0.45);
     expect(whiffEvents.some((e) => e.kind === 'hit')).toBe(false);
     expect(state.opponent.hp).toBe(100);
 
     // Move into jab range
-    state.player.pos = 0.9;
-    state.opponent.pos = -0.9; // dist = 1.8 <= 2.15
-    stepStreetBoxing(state, input({ jab: true }), IDLE_BOXER_INPUT, 1 / 60);
+    state.player.pos.z = 0.9;
+    state.opponent.pos.z = -0.9; // dist = 1.8 <= 2.15
+    stepStreetBoxing(state, input({ lead: true }), IDLE_BOXER_INPUT, 1 / 60);
     const jabEvents = advance(state, 0.45);
     expect(jabEvents.some((e) => e.kind === 'hit' && e.punch === 'jab')).toBe(true);
     expect(state.opponent.hp).toBe(100 - PUNCH_SPEC.jab.damage);
     expect(state.jabsLanded).toBe(1);
 
     // Straight punch also lands at longer range
-    state.player.pos = 1.15;
-    state.opponent.pos = -1.15; // dist = 2.3 <= 2.68
-    stepStreetBoxing(state, input({ straight: true }), IDLE_BOXER_INPUT, 1 / 60);
+    state.player.pos.z = 1.15;
+    state.opponent.pos.z = -1.15; // dist = 2.3 <= 2.68
+    stepStreetBoxing(state, input({ rear: true }), IDLE_BOXER_INPUT, 1 / 60);
     const straightEvents = advance(state, 0.45);
     expect(straightEvents.some((e) => e.kind === 'hit' && e.punch === 'straight')).toBe(true);
     expect(state.straightsLanded).toBe(1);
@@ -81,11 +81,11 @@ describe('street-boxing simulation', () => {
 
   it('staggers the attacker on a timed parry and boosts the follow-up counter punch', () => {
     const state = createStreetBoxingState('bout');
-    state.player.pos = 1.0;
-    state.opponent.pos = -1.0; // dist = 2.0
+    state.player.pos.z = 1.0;
+    state.opponent.pos.z = -1.0; // dist = 2.0
 
     // Opponent starts a straight punch (0.30s windup)
-    stepStreetBoxing(state, IDLE_BOXER_INPUT, input({ straight: true }), 1 / 60);
+    stepStreetBoxing(state, IDLE_BOXER_INPUT, input({ rear: true }), 1 / 60);
     advance(state, 0.2);
 
     // Player taps guard right before impact -> parry!
@@ -99,7 +99,7 @@ describe('street-boxing simulation', () => {
     expect(state.parries).toBe(1);
 
     // Counter straight deals 1.5x damage
-    stepStreetBoxing(state, input({ straight: true }), IDLE_BOXER_INPUT, 1 / 60);
+    stepStreetBoxing(state, input({ rear: true }), IDLE_BOXER_INPUT, 1 / 60);
     const counterEvents = advance(state, 0.35);
     const hit = counterEvents.find((e) => e.kind === 'hit');
     expect(hit).toBeDefined();
@@ -109,8 +109,8 @@ describe('street-boxing simulation', () => {
 
   it('blocks incoming hits when holding guard and triggers Guard Break when stamina empties', () => {
     const state = createStreetBoxingState('bout');
-    state.player.pos = 1.0;
-    state.opponent.pos = -1.0;
+    state.player.pos.z = 1.0;
+    state.opponent.pos.z = -1.0;
 
     // Hold guard past parry window (0.22s)
     advance(state, 0.3, input({ guardHeld: true }), IDLE_BOXER_INPUT);
@@ -119,7 +119,7 @@ describe('street-boxing simulation', () => {
 
     // Opponent throws straight while player holds guard with low stamina
     state.player.stamina = 15;
-    stepStreetBoxing(state, input({ guardHeld: true }), input({ straight: true }), 1 / 60);
+    stepStreetBoxing(state, input({ guardHeld: true }), input({ rear: true }), 1 / 60);
     const events = advance(state, 0.35, input({ guardHeld: true }), IDLE_BOXER_INPUT);
 
     const block = events.find((e) => e.kind === 'block');
@@ -131,11 +131,11 @@ describe('street-boxing simulation', () => {
 
   it('evades straight punches with a slip and grants a slip-counter damage bonus', () => {
     const state = createStreetBoxingState('bout');
-    state.player.pos = 1.0;
-    state.opponent.pos = -1.0;
+    state.player.pos.z = 1.0;
+    state.opponent.pos.z = -1.0;
 
     // Opponent starts straight
-    stepStreetBoxing(state, IDLE_BOXER_INPUT, input({ straight: true }), 1 / 60);
+    stepStreetBoxing(state, IDLE_BOXER_INPUT, input({ rear: true }), 1 / 60);
     advance(state, 0.18);
 
     // Player slips right just before impact
@@ -149,7 +149,7 @@ describe('street-boxing simulation', () => {
 
     // Follow up with a jab after slip finishes -> slip counter!
     advance(state, 0.2);
-    stepStreetBoxing(state, input({ jab: true }), IDLE_BOXER_INPUT, 1 / 60);
+    stepStreetBoxing(state, input({ lead: true }), IDLE_BOXER_INPUT, 1 / 60);
     const counterEvents = advance(state, 0.25);
     const hit = counterEvents.find((e) => e.kind === 'hit');
     expect(hit?.kind === 'hit' && hit.counter).toBe('slip');
@@ -159,12 +159,12 @@ describe('street-boxing simulation', () => {
 
   it('handles knockdowns, recovery, and 2-knockdown round TKO in 1v1 Bout', () => {
     const state = createStreetBoxingState('bout');
-    state.player.pos = 0.9;
-    state.opponent.pos = -0.9;
+    state.player.pos.z = 0.9;
+    state.opponent.pos.z = -0.9;
     state.opponent.hp = PUNCH_SPEC.jab.damage;
 
     // First knockdown -> knockdown recovery phase
-    stepStreetBoxing(state, input({ jab: true }), IDLE_BOXER_INPUT, 1 / 60);
+    stepStreetBoxing(state, input({ lead: true }), IDLE_BOXER_INPUT, 1 / 60);
     const kd1 = advance(state, 0.25);
     expect(kd1.some((e) => e.kind === 'knockdown' && !e.ko)).toBe(true);
     expect(state.phase).toBe('knockdown');
@@ -178,10 +178,10 @@ describe('street-boxing simulation', () => {
     expect(state.opponent.hp).toBe(Math.round(state.opponent.maxHp * GETUP_HP[0]));
 
     // Second knockdown in same round -> immediate KO/TKO win!
-    state.player.pos = 0.9;
-    state.opponent.pos = -0.9;
+    state.player.pos.z = 0.9;
+    state.opponent.pos.z = -0.9;
     state.opponent.hp = 5;
-    stepStreetBoxing(state, input({ jab: true }), IDLE_BOXER_INPUT, 1 / 60);
+    stepStreetBoxing(state, input({ lead: true }), IDLE_BOXER_INPUT, 1 / 60);
     const kd2 = advance(state, 0.25);
     expect(kd2.some((e) => e.kind === 'knockdown' && e.ko)).toBe(true);
     expect(state.over).toBe(true);
@@ -218,10 +218,10 @@ describe('street-boxing simulation', () => {
     const state = createStreetBoxingState('gauntlet');
     for (let i = 0; i < GAUNTLET_CHALLENGERS.length; i++) {
       expect(state.challengerIndex).toBe(i);
-      state.player.pos = 0.9;
-      state.opponent.pos = -0.9;
+      state.player.pos.z = 0.9;
+      state.opponent.pos.z = -0.9;
       state.opponent.hp = 5;
-      stepStreetBoxing(state, input({ jab: true }), IDLE_BOXER_INPUT, 1 / 60);
+      stepStreetBoxing(state, input({ lead: true }), IDLE_BOXER_INPUT, 1 / 60);
       advance(state, 0.25);
 
       if (i < GAUNTLET_CHALLENGERS.length - 1) {

@@ -17,12 +17,11 @@ import {
   createSariSariStore,
   createTree,
   createWoodenBench,
-  flatMaterial,
 } from '../../entities/props';
-import { RING_HALF } from './types';
+import { buildRing } from './ring';
 
 export interface StreetBoxingScenery {
-  occluders: THREE.Object3D[];
+  frame(camera: THREE.Camera, player: THREE.Vector3, opponent: THREE.Vector3): void;
   cheer(intensity?: number): void;
   update(dt: number, elapsed: number): void;
 }
@@ -47,107 +46,18 @@ const SPECTATOR_LOOKS: CharacterLook[] = [
   { shirt: 0xe76f51, shorts: 0x2f3e46, hairStyle: 'bob' },
 ];
 
-function buildMakeshiftRing(scene: THREE.Scene): void {
-  const halfW = 3.2;
-  const halfL = RING_HALF + 0.65;
-
-  // Chalk-dusted street canvas mat
-  const { map: concMap, bumpMap: concBump } = getGroundTexture('concrete', 3);
-  const matMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(halfW * 2, 0.08, halfL * 2),
-    new THREE.MeshStandardMaterial({
-      color: 0xe8dcc4,
-      map: concMap,
-      bumpMap: concBump,
-      bumpScale: 0.02,
-      roughness: 0.92,
-    }),
-  );
-  matMesh.position.set(0, 0.04, 0);
-  matMesh.receiveShadow = true;
-  scene.add(matMesh);
-
-  // Inner chalk square & center fight line
-  const chalkMat = flatMaterial(0xfff9ee, { roughness: 0.95 });
-  const borderGeoH = new THREE.BoxGeometry(halfW * 1.88, 0.015, 0.09);
-  const borderGeoV = new THREE.BoxGeometry(0.09, 0.015, halfL * 1.88);
-  for (const s of [-1, 1]) {
-    const h = new THREE.Mesh(borderGeoH, chalkMat);
-    h.position.set(0, 0.088, s * (halfL - 0.35));
-    h.receiveShadow = true;
-    scene.add(h);
-    const v = new THREE.Mesh(borderGeoV, chalkMat);
-    v.position.set(s * (halfW - 0.35), 0.088, 0);
-    v.receiveShadow = true;
-    scene.add(v);
-  }
-
-  // Subtle center chalk line perpendicular to fight axis
-  const centerLine = new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.5, 0.014, 0.06), chalkMat);
-  centerLine.position.set(0, 0.088, 0);
-  scene.add(centerLine);
-
-  // Corner posts (wooden poles wrapped with red/blue corner pads)
-  const postMat = flatMaterial(0x5c3d24, { roughness: 0.85 });
-  const redPadMat = flatMaterial(0xd62828, { roughness: 0.6 });
-  const bluePadMat = flatMaterial(0x2563eb, { roughness: 0.6 });
-  const neutralPadMat = flatMaterial(0xf5f0e1, { roughness: 0.7 });
-
-  const corners: [number, number, THREE.Material][] = [
-    [-halfW, halfL, redPadMat],
-    [halfW, halfL, neutralPadMat],
-    [halfW, -halfL, bluePadMat],
-    [-halfW, -halfL, neutralPadMat],
-  ];
-
-  for (const [cx, cz, padMat] of corners) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.55, 10), postMat);
-    post.position.set(cx, 0.775, cz);
-    post.castShadow = true;
-    post.receiveShadow = true;
-    scene.add(post);
-
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.92, 10), padMat);
-    pad.position.set(cx, 0.78, cz);
-    pad.castShadow = true;
-    scene.add(pad);
-  }
-
-  // Three rows of hemp ropes connecting the 4 corner posts
-  const ropeMat = flatMaterial(0xd4a373, { roughness: 0.88 });
-  const ropeHeights = [0.45, 0.82, 1.18];
-  for (const ry of ropeHeights) {
-    // North & South ropes (along X)
-    for (const sz of [-1, 1]) {
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, halfW * 2, 8), ropeMat);
-      r.rotation.z = Math.PI / 2;
-      r.position.set(0, ry, sz * halfL);
-      r.castShadow = true;
-      scene.add(r);
-    }
-    // West & East ropes (along Z)
-    for (const sx of [-1, 1]) {
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, halfL * 2, 8), ropeMat);
-      r.rotation.x = Math.PI / 2;
-      r.position.set(sx * halfW, ry, 0);
-      r.castShadow = true;
-      scene.add(r);
-    }
-  }
-}
-
 export function buildStreetBoxingScenery(scene: THREE.Scene): StreetBoxingScenery {
   const occluders: THREE.Object3D[] = [];
   const banderitas: THREE.Group[] = [];
   const spectators: Spectator[] = [];
 
-  buildMakeshiftRing(scene);
+  buildRing(scene, occluders);
 
-  const place = (obj: THREE.Object3D, x: number, z: number, rotY = 0, occludes = false): void => {
+  const place = (obj: THREE.Object3D, x: number, z: number, rotY = 0): void => {
     obj.position.set(x, 0, z);
     obj.rotation.y = rotY;
     scene.add(obj);
-    if (occludes) occluders.push(obj);
+    occluders.push(obj);
   };
 
   // Raised concrete sidewalks flanking the barangay street
@@ -166,25 +76,25 @@ export function buildStreetBoxingScenery(scene: THREE.Scene): StreetBoxingScener
     scene.add(walk);
   }
 
-  // Barangay neighborhood backdrop (kept clear of the camera-to-ring sightline)
-  place(createSariSariStore(5.2, 4.0, { lit: true, awningColor: 0xd62828 }), -10.8, -5.8, Math.PI / 2, true);
-  place(createHouse(5.6, 4.4, 0xf2c6a0, 0x8f3b2b, { stories: 2, litWindows: true, awningColor: 0x2a9d8f }), -11.2, 2.2, Math.PI / 2, true);
-  place(createHouse(5.4, 4.2, 0xe8d5b5, 0x3f6f8f, { stories: 1, litWindows: true }), -2.5, -11.2, 0, true);
-  place(createHouse(5.2, 4.2, 0xf4dc9c, 0xa84c35, { stories: 2, litWindows: true, awningColor: 0xff9f1c }), 4.6, -11.0, 0, true);
-  place(createJeepney(5.6, 2.2), 8.8, -6.5, -Math.PI * 0.42, false);
+  // Barangay neighborhood backdrop
+  place(createSariSariStore(5.2, 4.0, { lit: true, awningColor: 0xd62828 }), -10.8, -5.8, Math.PI / 2);
+  place(createHouse(5.6, 4.4, 0xf2c6a0, 0x8f3b2b, { stories: 2, litWindows: true, awningColor: 0x2a9d8f }), -11.2, 2.2, Math.PI / 2);
+  place(createHouse(5.4, 4.2, 0xe8d5b5, 0x3f6f8f, { stories: 1, litWindows: true }), -2.5, -11.2, 0);
+  place(createHouse(5.2, 4.2, 0xf4dc9c, 0xa84c35, { stories: 2, litWindows: true, awningColor: 0xff9f1c }), 4.6, -11.0, 0);
+  place(createJeepney(5.6, 2.2), 8.8, -6.5, -Math.PI * 0.42);
 
   // Trees & palms framing the street
-  place(createTree(1.05), -8.6, -9.8, 0, false);
-  place(createPalmTree(1.1), 10.2, -10.2, 0.4, false);
-  place(createTree(0.95), -9.2, 8.8, 0, false);
-  place(createPalmTree(1.0), 10.6, 6.2, 1.2, false);
+  place(createTree(1.05), -8.6, -9.8, 0);
+  place(createPalmTree(1.1), 10.2, -10.2, 0.4);
+  place(createTree(0.95), -9.2, 8.8, 0);
+  place(createPalmTree(1.0), 10.6, 6.2, 1.2);
 
   // Ringside wooden benches
-  place(createWoodenBench(), -5.4, -2.0, Math.PI / 2);
-  place(createWoodenBench(), -5.4, 2.0, Math.PI / 2);
+  place(createWoodenBench(), -7.6, -2.0, Math.PI / 2);
+  place(createWoodenBench(), -7.6, 2.0, Math.PI / 2);
   place(createWoodenBench(), 0, -7.2, 0);
 
-  // Street lamps & utility poles with fiesta banderitas overhead (kept clear of +x/+z camera sightline)
+  // Street lamps & utility poles with fiesta banderitas overhead
   place(createStreetLamp({ lit: true, height: 5.4 }), -7.4, -6.8, Math.PI / 4);
   place(createStreetLamp({ lit: true, height: 5.4 }), 7.4, -6.8, -Math.PI / 4);
   place(createUtilityPole(7.4), -8.2, 6.4, 0);
@@ -196,33 +106,59 @@ export function buildStreetBoxingScenery(scene: THREE.Scene): StreetBoxingScener
   scene.add(b1, b2);
   banderitas.push(b1, b2);
 
-  // Cheering barangay spectators on the far (west), north and south sides; the camera sits east, so none block it
-  const spectatorSpots: [number, number, number][] = [
-    [-4.3, -3.2, Math.PI / 2],
-    [-4.5, -1.1, Math.PI / 2],
-    [-4.4, 1.1, Math.PI / 2],
-    [-4.3, 3.3, Math.PI / 2],
-    [-2.0, -6.1, 0],
-    [0.0, -6.2, 0],
-    [2.1, -6.0, 0],
-    [2.2, 6.1, Math.PI],
-  ];
+  place(createHouse(5.2, 4.2, 0xf3cc93, 0x385a78, { stories: 2, litWindows: true }), 10.8, 1, -Math.PI / 2);
+  place(createSariSariStore(5.2, 4, { lit: true, awningColor: 0x298675 }), 2, 11, Math.PI);
 
-  spectatorSpots.forEach(([x, z, facing], i) => {
+  for (let i = 0; i < 20; i++) {
+    const angle = Math.floor(i / 5) * Math.PI / 2;
+    const offset = (i % 5 - 2) * 2.1;
+    const radius = 6.15 + (i % 2) * 0.3;
+    const x = Math.sin(angle) * radius + Math.cos(angle) * offset;
+    const z = Math.cos(angle) * radius - Math.sin(angle) * offset;
+    const facing = Math.atan2(-x, -z);
     const rig = new CharacterRig(SPECTATOR_LOOKS[i % SPECTATOR_LOOKS.length]);
     rig.group.position.set(x, 0, z);
     rig.group.rotation.y = facing;
     scene.add(rig.group);
+    occluders.push(rig.group);
     spectators.push({ rig, baseY: 0, phase: i * 0.9, x, z, facing });
-  });
+  }
 
   const motes: AmbientMotesHandle = createAmbientMotes(14, 'dust', 32);
   scene.add(motes.group);
 
   let cheerTimer = 0;
 
+  // Fade only the camera-facing side. Use the actual eased camera, including replay cuts.
+  const layers = occluders.map(root => {
+    const materials = new Set<THREE.Material>();
+    root.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return;
+      for (const m of Array.isArray(child.material) ? child.material : [child.material]) materials.add(m);
+    });
+    const originals = [...materials].map(m => ({ m, opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite }));
+    return { root, originals, last: 1 };
+  });
+  const direction = new THREE.Vector3();
   return {
-    occluders,
+    frame(camera, player, opponent) {
+      camera.getWorldDirection(direction);
+      direction.y = 0;
+      direction.normalize();
+      const back = Math.max(direction.dot(player), direction.dot(opponent));
+      for (const layer of layers) {
+        const depth = direction.dot(layer.root.position) - back;
+        const alpha = THREE.MathUtils.smoothstep(depth, -0.8, 0.1);
+        if (alpha === layer.last) continue;
+        layer.last = alpha;
+        layer.root.visible = alpha > 0;
+        for (const { m, opacity, transparent, depthWrite } of layer.originals) {
+          m.transparent = transparent || alpha < 1;
+          m.depthWrite = depthWrite && alpha === 1;
+          m.opacity = opacity * alpha;
+        }
+      }
+    },
     cheer(intensity = 1): void {
       cheerTimer = Math.max(cheerTimer, 0.65 + intensity * 0.55);
     },

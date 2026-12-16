@@ -32,6 +32,15 @@ const GLOBAL_CONTROLS: ReadonlyArray<{ key: string; desc: string }> = [
   { key: 'M', desc: 'Mute' },
 ];
 
+const BOXING_CONTROLS = [
+  { key: 'A / D', desc: 'Step out / in' },
+  { key: 'W / S', desc: 'Circle · tap twice to slip' },
+  { key: 'J / K', desc: 'Lead / rear' },
+  { key: 'Shift', desc: 'Hook modifier' },
+  { key: 'Ctrl', desc: 'Body modifier' },
+  { key: 'L / Space', desc: 'Guard · tap to parry' },
+];
+
 const GAME_ENTRIES = Object.entries(GAME_CATALOG) as Array<[GameId, GameInfo]>;
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -207,12 +216,6 @@ export class MenuModals {
 
   private renderHowToPlay(initialGameId?: GameId): void {
     const controlsGrid = el('div', 'controls-grid', this.bodyEl);
-    for (const ctrl of GLOBAL_CONTROLS) {
-      const chip = el('div', 'control-chip', controlsGrid);
-      el('kbd', 'control-key', chip).textContent = ctrl.key;
-      el('span', 'control-desc', chip).textContent = ctrl.desc;
-    }
-
     const tabs = el('div', 'howto-tabs', this.bodyEl);
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Barangay games');
@@ -227,6 +230,12 @@ export class MenuModals {
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
       }
+      controlsGrid.replaceChildren();
+      for (const ctrl of gameId === 'street-boxing' ? BOXING_CONTROLS : GLOBAL_CONTROLS) {
+        const chip = el('div', 'control-chip', controlsGrid);
+        el('kbd', 'control-key', chip).textContent = ctrl.key;
+        el('span', 'control-desc', chip).textContent = ctrl.desc;
+      }
       const info = GAME_CATALOG[gameId];
       panel.replaceChildren();
       const header = el('div', 'score-game-header', panel);
@@ -235,6 +244,9 @@ export class MenuModals {
       swatch.setAttribute('aria-hidden', 'true');
       el('h3', '', header).textContent = info.title;
 
+      if (gameId === 'street-boxing') {
+        el('p', '', panel).textContent = 'Hold W or S to circle. Double-tap the same direction to slip. Hold Guard and punch for an uppercut. Hold Guard and Body to block low. Hold any punch except a jab to charge a haymaker.';
+      }
       const rolesEl = el('div', 'howto-roles', panel);
       for (const entry of roleEntries(info)) {
         const item = el('div', 'howto-role-item', rolesEl);
