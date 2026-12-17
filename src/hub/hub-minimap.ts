@@ -7,7 +7,7 @@ import {
   COURT_SIZE,
   GAZEBO_CENTER,
   HUB_BOUNDS,
-  HUB_PADS,
+  HUB_GAMES,
   HUB_ZONES,
 } from './hub-layout';
 
@@ -67,7 +67,7 @@ interface EdgeMarker {
   arrow: HTMLElement;
 }
 
-/** Hub-only 45°-aligned minimap and off-screen edge markers for the 6 game portal pads. */
+/** Hub-only 45°-aligned minimap and off-screen edge markers for the 8 game groups. */
 export class HubMinimap {
   private readonly container: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
@@ -110,8 +110,8 @@ export class HubMinimap {
     this.markersRoot = document.createElement('div');
     this.markersRoot.className = 'hub-edge-markers';
 
-    for (const pad of HUB_PADS) {
-      const info = GAME_CATALOG[pad.id];
+    for (const group of HUB_GAMES) {
+      const info = GAME_CATALOG[group.id];
       const pill = document.createElement('div');
       pill.className = 'hub-edge-marker';
 
@@ -128,7 +128,7 @@ export class HubMinimap {
 
       pill.append(dot, label, arrow);
       this.markersRoot.appendChild(pill);
-      this.markers.push({ id: pad.id, pos: pad.pos, el: pill, arrow });
+      this.markers.push({ id: group.id, pos: group.pos, el: pill, arrow });
     }
 
     if (hud) {
@@ -208,12 +208,12 @@ export class HubMinimap {
       ctx.fill();
     }
 
-    // Color-coded game portal pads.
-    for (const pad of HUB_PADS) {
-      const p = worldToMap(pad.pos.x, pad.pos.z);
+    // Color-coded game groups.
+    for (const group of HUB_GAMES) {
+      const p = worldToMap(group.pos.x, group.pos.z);
       ctx.beginPath();
       ctx.arc(p.mx, p.my, 4.4, 0, Math.PI * 2);
-      ctx.fillStyle = hexCss(GAME_CATALOG[pad.id].color);
+      ctx.fillStyle = hexCss(GAME_CATALOG[group.id].color);
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = '#2b1d0e';
@@ -264,7 +264,7 @@ export class HubMinimap {
       const ndcX = ((dx - dz) * INV_SQRT2) / halfW;
       const ndcY = (-(dx + dz) * INV_SQRT6) / halfH;
 
-      // Hide marker if the pad is comfortably on-screen.
+      // Hide marker if the group is comfortably on-screen.
       if (Math.abs(ndcX) <= 0.92 && Math.abs(ndcY) <= 0.88) {
         m.el.style.display = 'none';
         continue;

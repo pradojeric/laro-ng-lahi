@@ -91,6 +91,10 @@ describe('dodge-ball simulation', () => {
     }
 
     expect(player.out).toBe(true);
+    expect(state.over).toBe(false);
+    expect(state.dodgers.filter(d => d.isPlayer && !d.out)).toHaveLength(1);
+    for (const d of state.dodgers) d.out = true;
+    stepDodgeBall(state, {}, 1 / 60);
     expect(state.over).toBe(true);
     expect(state.won).toBe(false);
     expect(dodgeBallStars(state)).toBe(0);
@@ -160,12 +164,73 @@ describe('dodge-ball simulation', () => {
       d.lives = 0;
       d.out = true;
     }
-    state.eliminations = 3;
-    state.hitsLanded = 9;
+    state.eliminations = 5;
+    state.hitsLanded = 15;
     stepDodgeBall(state, {}, 1 / 60);
 
     expect(state.over).toBe(true);
     expect(state.won).toBe(true);
     expect(dodgeBallStars(state)).toBe(3);
+  });
+});
+
+describe('catch and charge', () => {
+  function incoming(kind: 'high' | 'low' | 'fast') {
+    const state = createDodgeBallState('dodger');
+    Object.assign(state.ball, {
+      phase: 'flying', kind, fromId: NORTH_THROWER_ID, holderId: null,
+      pos: { x: 0, z: -0.6 }, vel: { x: 0, z: 12 },
+    });
+    return state;
+  }
+
+  it('revives the oldest elimination with one life and returns possession', () => {
+    const state = incoming('high');
+    const [player, second, first] = state.dodgers;
+    for (const d of [first, second]) {
+      d.out = true;
+      d.lives = 0;
+      state.eliminated.push(d.id);
+    }
+    stepDodgeBall(state, { [player.id]: idle({ trigger: 'slot4' }) }, 0.05);
+    expect(first).toMatchObject({ lives: 1, out: false, isPlayer: false });
+    expect(second.out).toBe(true);
+    expect(player.lives).toBe(3);
+    expect(state.ball.targetThrowerId).toBe(SOUTH_THROWER_ID);
+  });
+
+  it.each(['low', 'fast'] as const)('cannot catch a %s throw', kind => {
+    const state = incoming(kind);
+    stepDodgeBall(state, { [PLAYER_DODGER_ID]: idle({ trigger: 'slot4' }) }, 0.05);
+    expect(state.hitsLanded).toBe(1);
+  });
+
+  it('locks out other moves during missed catch recovery', () => {
+    const state = incoming('high');
+    const player = state.dodgers[0];
+    player.evasion = 'catch';
+    player.evasionTimer = 0.18;
+    stepDodgeBall(state, { [player.id]: idle({ trigger: 'slot1' }) }, 0.05);
+    expect(player.lives).toBe(2);
+  });
+
+  it('prioritizes the last hit on the final tick', () => {
+    const state = incoming('low');
+    state.timeLeft = 0.05;
+    state.dodgers.slice(1).forEach(d => { d.out = true; });
+    state.dodgers[0].lives = 1;
+    stepDodgeBall(state, {}, 0.05);
+    expect(state).toMatchObject({ over: true, won: false });
+  });
+
+  it('keeps release aim during windup and throws faster at full power', () => {
+    const speed = (charge: number) => {
+      const state = createDodgeBallState('thrower');
+      stepDodgeBall(state, { [SOUTH_THROWER_ID]: idle({ trigger: 'slot1', charge }) }, 0.01);
+      stepDodgeBall(state, { [SOUTH_THROWER_ID]: idle({ aim: { x: 5, z: 0 } }) }, 0.4);
+      expect(state.ball.vel.x).toBe(0);
+      return -state.ball.vel.z;
+    };
+    expect(speed(1)).toBeGreaterThan(speed(0));
   });
 });

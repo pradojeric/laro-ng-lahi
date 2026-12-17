@@ -18,7 +18,7 @@ import { buildDodgeBallScenery, type DodgeBallScenery } from './scenery';
 const PLAYER_SHIRT = 0x2f6fde;
 const DODGER_SHIRTS = [0x3aa655, 0xe8b923, 0x9b5de5];
 const THROWER_SHIRT = 0xd64040;
-const PARTNER_SHIRT = 0xe76f51;
+
 
 const THROW_COLORS: Record<ThrowKind, number> = {
   high: 0xe63946, // Crimson-red: High Throw -> Duck!
@@ -86,6 +86,11 @@ export class DodgeBallView {
   private readonly playerDust = new DustTrail(this.particles);
   private readonly scenery: DodgeBallScenery;
   private elapsed = 0;
+  private readonly marker = new THREE.Mesh(new THREE.RingGeometry(0.66, 0.78, 40),
+    new THREE.MeshBasicMaterial({ color: 0xffdf45 }));
+  private readonly trail = Array.from({ length: 7 }, (_, i) =>
+    new THREE.Mesh(new THREE.SphereGeometry(0.22 - i * 0.025, 10, 6),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55 - i * 0.07, depthWrite: false })));
 
   constructor(state: DodgeBallState) {
     this.scene = createStage({
@@ -96,6 +101,20 @@ export class DodgeBallView {
       groundRepeat: 24,
       fog: true,
     });
+
+    this.marker.rotation.x = -Math.PI / 2;
+    this.scene.add(this.marker, ...this.trail);
+    for (const side of [-1, 1]) {
+      for (const [i, z] of [-6.7, -5.4, -1.6, 1.8].entries()) {
+        const fan = new CharacterRig({ shirt: DODGER_SHIRTS[i % 3], shorts: 0x394561,
+          hairStyle: i % 2 ? 'bob' : 'parted' });
+        fan.place({ x: side * 9.35, z }, 0, -side * Math.PI / 2);
+        fan.group.position.y = 0.14;
+        this.scene.add(fan.group);
+        const stripe = createChalkLine({ x: side * 7.8, z }, { x: side * 8.4, z: z + 0.45 }, 0.12);
+        this.scene.add(stripe);
+      }
+    }
 
     // Draw classic Batuhang Bola chalk lines: north/south baselines + sidelines + center zone.
     const hw = COURT.halfW;
@@ -120,10 +139,10 @@ export class DodgeBallView {
     const hairStyles = ['spiky', 'bob', 'parted'] as const;
     state.dodgers.forEach((d, i) => {
       const rig = new CharacterRig({
-        shirt: d.isPlayer ? PLAYER_SHIRT : DODGER_SHIRTS[i % DODGER_SHIRTS.length],
+        shirt: DODGER_SHIRTS[i % DODGER_SHIRTS.length],
         shorts: d.isPlayer ? 0x2b3a55 : 0x3d3d4a,
-        accessory: d.isPlayer ? 'cap' : undefined,
-        accent: d.isPlayer ? 0xffd23f : undefined,
+        accessory: i === 0 ? 'cap' : undefined,
+        accent: i === 0 ? 0xffd23f : undefined,
         hairStyle: hairStyles[i % hairStyles.length],
       });
       rig.place(d.pos, 0);
@@ -139,10 +158,10 @@ export class DodgeBallView {
     // Create north and south thrower rigs.
     for (const t of state.throwers) {
       const rig = new CharacterRig({
-        shirt: t.isPlayer ? PLAYER_SHIRT : (state.playerRole === 'thrower' ? PARTNER_SHIRT : THROWER_SHIRT),
+        shirt: t.side === 'south' ? PLAYER_SHIRT : THROWER_SHIRT,
         shorts: 0x2f2f36,
-        accessory: t.isPlayer ? 'cap' : 'headband',
-        accent: t.isPlayer ? 0xffd23f : 0xfff8e8,
+        accessory: t.side === 'south' ? 'cap' : 'headband',
+        accent: t.side === 'south' ? 0xffd23f : 0xfff8e8,
         hairStyle: t.side === 'south' ? 'spiky' : 'parted',
       });
       rig.place(t.pos, 0, Math.atan2(t.facing.x, t.facing.z));
@@ -243,14 +262,22 @@ export class DodgeBallView {
   }
 
   onEliminated(dodgerId: string, pos: Vec2): void {
-    const rig = this.rigs.get(dodgerId);
-    if (rig) rig.setGhost(true);
+    this.rigs.get(dodgerId)?.startle();
     this.particles.burst(pos, { count: 24, color: 0xffd23f, speed: 4.0, up: 4.0, life: 0.65, size: 0.14, y: 0.9 });
   }
 
-  sync(state: DodgeBallState, dt: number, aim: Vec2 | null): void {
+  sync(state: DodgeBallState, dt: number, aim: Vec2 | null, power: number): void {
     this.elapsed += dt;
     this.scenery.update(dt, this.elapsed);
+
+    const player = state.dodgers.find(d => d.isPlayer) ?? state.throwers.find(t => t.isPlayer);
+    if (player) this.marker.position.set(player.pos.x, 0.055, player.pos.z);
+    const ball = state.ball;
+    const dx = player ? player.pos.x - ball.pos.x : 0;
+    const dz = player ? player.pos.z - ball.pos.z : 0;
+    const danger = state.playerRole === 'dodger' && (ball.phase === 'winding' || ball.phase === 'flying')
+      && dx * ball.aimDir.x + dz * ball.aimDir.z > 0 && Math.abs(dx * ball.aimDir.z - dz * ball.aimDir.x) < 0.95;
+    this.marker.scale.setScalar(danger ? 1.22 + 0.14 * Math.sin(this.elapsed * 28) : 1);
 
     // Sync dodgers.
     for (const d of state.dodgers) {
@@ -263,6 +290,7 @@ export class DodgeBallView {
       if (d.out) continue;
 
       const face = Math.atan2(d.facing.x, d.facing.z);
+      rig.setGuardStance(d.evasion === 'catch' || d.evasion === 'jump');
       rig.setCrouch(d.evasion === 'duck', dt);
       rig.place(d.pos, dt, face);
       rig.group.position.y = d.y;
@@ -289,6 +317,8 @@ export class DodgeBallView {
       const rig = this.rigs.get(t.id);
       if (!rig) continue;
       const face = Math.atan2(t.facing.x, t.facing.z);
+      const winding = ball.phase === 'winding' && ball.holderId === t.id;
+      rig.setThrowCharge(winding ? 1 - ball.windupTimer / ball.windupDuration * (1 - ball.power) : t.isPlayer ? power : 0);
       rig.place(t.pos, dt, face);
       if (t.isPlayer) {
         this.playerDust.update(t.pos, dt);
@@ -304,6 +334,12 @@ export class DodgeBallView {
     }
 
     const activeColor = THROW_COLORS[b.kind];
+    this.trail.forEach((dot, i) => {
+      dot.visible = b.phase === 'flying';
+      dot.material.color.setHex(activeColor);
+      const lag = (i + 1) * 0.017;
+      dot.position.set(b.pos.x - b.vel.x * lag, b.y, b.pos.z - b.vel.z * lag);
+    });
     this.ballRingMat.color.setHex(activeColor);
     const showRing = b.phase === 'winding' || b.phase === 'flying';
     this.ballRing.visible = showRing;

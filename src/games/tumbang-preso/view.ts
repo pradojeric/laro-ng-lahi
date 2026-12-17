@@ -14,7 +14,7 @@ import { buildTumbangScenery, type TumbangScenery } from './scenery';
 const PLAYER_SHIRT = 0x2f6fde;
 const AI_SHIRTS = [0x3aa655, 0xe8b923, 0x9b5de5];
 
-function createCan(): THREE.Group {
+export function createCan(): THREE.Group {
   const g = new THREE.Group();
   const body = cylinderMesh(0.18, 0.18, 0.42, 0xb8c0c8, 14);
   (body.material as THREE.MeshStandardMaterial).metalness = 0.6;

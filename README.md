@@ -17,7 +17,7 @@ A 3D isometric browser collection of traditional Filipino street games (*larong 
 
 ## Features
 
-- **Walkable 3D Barangay Hub:** Roam the plaza with glowing portal pads for each game and floating star progress indicators.
+- **Walkable 3D Barangay Hub:** Find kids playing all eight games around the neighborhood. Approach a group, interact, then choose a mode and see your personal best.
 - **Zero External Media Assets:** Low-poly 3D characters, props, and environments built procedurally in Three.js, paired with Web Audio API synthesized music and SFX.
 - **Progress & Settings:** Persistent best scores and 3-star ratings per mode (`localStorage`), plus in-game Main Menu, Pause Menu, How to Play, volume sliders, mute toggle, and reduced-motion option.
 - **Decoupled Simulation Architecture:** Each game's rules and AI live in pure TypeScript modules (`sim.ts`, `ai.ts`) with no Three.js or DOM dependencies, updated on a fixed timestep and verified with unit tests.
@@ -30,7 +30,7 @@ A 3D isometric browser collection of traditional Filipino street games (*larong 
 | `Shift` | Sprint |
 | `Space` / `Left Click` | Action / Kick / Dodge / Hold & release to throw |
 | `Mouse` | Aim |
-| `E` | Interact / Enter game pad in the hub |
+| `E` / `Space` / `C` | Ask to join a nearby group, then press again for the first mode or use the numbered choices |
 | `Esc` | Pause / Menu |
 | `M` | Mute / Unmute audio |
 

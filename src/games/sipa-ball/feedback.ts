@@ -4,12 +4,18 @@ import { fieldingTeam, type SipaBallEvent, type SipaBallState } from './sim.js';
 import type { DerbyEvent, DerbyState } from './derby.js';
 import type { SipaBallView } from './view.js';
 
-const BASE_LABELS: Record<BaseIndex, string> = {
+export const BASE_LABELS: Record<BaseIndex, string> = {
   0: 'Home',
   1: '1st',
   2: '2nd',
   3: '3rd',
 };
+
+function strikeToast(e: Extract<SipaBallEvent, { kind: 'strike' }>): string {
+  const count = e.strikes >= 3 ? 'Strike 3 — Strikeout!' : `Strike ${e.strikes}!`;
+  if (e.reason === 'called') return `Called ${count}`;
+  return e.timing ? `Too ${e.timing} · ${count}` : count;
+}
 
 /** Tagalog-flavored HUD toast text for notable 5v5 Match events. */
 export function matchToastFor(e: SipaBallEvent): string | null {
@@ -18,7 +24,7 @@ export function matchToastFor(e: SipaBallEvent): string | null {
       if (e.tier === 'sweet') return e.byTeam === 'player' ? 'Swak! Solid kick!' : 'Rival nailed a Swak kick!';
       return null;
     case 'strike':
-      return e.strikes >= 3 ? 'Strike 3 — Strikeout!' : `Strike ${e.strikes}!`;
+      return strikeToast(e);
     case 'foul':
       return 'Foul!';
     case 'flyCatch':
@@ -149,6 +155,7 @@ export function playMatchFeedback(
       break;
   }
 
+  if (e.kind === 'safe' && state.half === 'top' && e.runnerId !== state.controlledId) return;
   const toast = matchToastFor(e);
   if (toast) ctx.hud.toast(toast);
 }
@@ -161,18 +168,18 @@ export function derbyToastFor(e: DerbyEvent): string | null {
     case 'kick':
       return e.tier === 'sweet' ? 'Swak!' : null;
     case 'strike':
-      return e.strikes >= 3 ? 'Strike 3 — Out!' : `Strike ${e.strikes}!`;
+      return strikeToast(e);
     case 'foul':
       return 'Foul! (No out)';
     case 'homeRun': {
-      const dist = Math.round(e.distance);
-      const mult = e.multiplier > 1 ? ` x${e.multiplier}` : '';
-      const gold = e.isGolden ? ' [2x Ginto]' : '';
-      return `${e.label} ${dist}m · +${e.points}${mult}${gold}`;
+      const streak = e.multiplier > 1 ? ` ×${e.multiplier} streak` : '';
+      const gold = e.isGolden ? ' ×2 Ginto' : '';
+      const breakdown = streak || gold ? `${e.basePoints}${streak}${gold} = ` : '';
+      return `${e.label} ${e.distance} m · ${breakdown}+${e.points}`;
     }
     case 'out':
       if (e.reason === 'short') {
-        const dist = e.distance !== undefined ? ` (${Math.round(e.distance)}m)` : '';
+        const dist = e.distance !== undefined ? ` (${e.distance} m)` : '';
         return `Short of fence${dist} — Out!`;
       }
       return null;

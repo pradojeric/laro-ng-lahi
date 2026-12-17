@@ -40,7 +40,7 @@ function flatRing(inner: number, outer: number, color: number, opacity: number, 
 }
 
 /** Authentic Filipino sipa: lead washer (tingga) + colorful fluttering plastic/straw tails. */
-function createSipaModel(): SipaModel {
+export function createSipaModel(): SipaModel {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);

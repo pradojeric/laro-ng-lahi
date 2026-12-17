@@ -1,8 +1,8 @@
 import { IDLE_INPUT, type InputCommand, type Vec2 } from '../../core/types';
-import { add, directionTo, distance, fromAngle } from '../../core/vec2';
+import { add, angleDiff, angleOf, directionTo, distance, fromAngle, sub } from '../../core/vec2';
 import type { NavGrid } from '../../entities/nav-grid';
 import { BASE, OBSTACLE_BOXES } from './map';
-import { canSee, tuningFor, type TaguanState } from './sim';
+import { audibleNoise, canSee, seekerTuning, tuningFor, type TaguanState } from './sim';
 
 const LOOK_TIME = 1.4;
 /** Seconds between re-pathing toward a noise it keeps hearing. */
@@ -12,7 +12,7 @@ const CHECK_RADIUS = 1.5;
 
 /**
  * The seeker. It never reads where the hider is: only what it sees (the sim switches to
- * racing on a sighting) and what it hears (sprint noise). It checks hiding spots it hasn't
+ * racing on a sighting) and audible sprints and late directional clues. It checks hiding spots it hasn't
  * checked yet, counting any spot it has had in view, goes to the last place it heard the
  * hider and looks around there, and races to base once the hider is spotted.
  */
@@ -23,6 +23,7 @@ export class SeekerBrain {
   private hearTimer = 0;
   private readonly checked = new Set<number>();
   private racing = false;
+  private lastClue: TaguanState['clue'] = null;
   /** Where it's walking: a hiding spot or a heard noise. */
   private dest: Vec2 | null = null;
 
@@ -53,15 +54,30 @@ export class SeekerBrain {
       return this.follow(me);
     }
 
-    const tune = tuningFor(s.level);
+    if (this.racing) {
+      this.racing = false;
+      this.path = [];
+      this.dest = null;
+      this.lookTimer = 0;
+    }
+    const tune = seekerTuning(s);
     this.markChecked(s, tune);
 
     this.hearTimer -= dt;
-    const heard = s.noise.radius > 0 && distance(me, s.noise.pos) <= s.noise.radius * tune.hearing;
+    const heard = audibleNoise(s);
     if (heard && this.hearTimer <= 0) {
       this.hearTimer = HEAR_REPATH;
       this.lookTimer = 0;
-      this.goTo(me, s.noise.pos);
+      this.goTo(me, heard);
+    } else if (!heard && s.clue && this.lastClue !== s.clue) {
+      this.lastClue = s.clue;
+      const { angle } = s.clue;
+      const candidates = this.spots.filter((p, i) => !this.checked.has(i)
+        && Math.abs(angleDiff(angle, angleOf(sub(p, me)))) <= Math.PI / 6);
+      if (candidates.length) {
+        this.lookTimer = 0;
+        this.goTo(me, candidates[Math.floor(this.rng() * candidates.length)]);
+      }
     }
 
     if (this.lookTimer > 0) {

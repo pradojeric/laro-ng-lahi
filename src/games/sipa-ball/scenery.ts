@@ -151,7 +151,7 @@ function buildOutfieldFence(
   const props: THREE.Object3D[] = [];
   const fenceGroup = new THREE.Group();
   const segments = 22;
-  const height = 1.25;
+  const height = DIAMOND.railHeight;
 
   const bambooMat = surfaceMaterial('wood', 0xb8935a, { roughness: 0.82 });
   const postMat = surfaceMaterial('wood', 0x7d5832, { roughness: 0.88 });
@@ -195,7 +195,7 @@ function buildOutfieldFence(
       for (const [ry, mat, thick] of [
         [0.24, bambooMat, 0.06],
         [0.72, bambooMat, 0.06],
-        [height, topTrimMat, 0.09],
+        [height, topTrimMat, DIAMOND.railThickness],
       ] as [number, THREE.Material, number][]) {
         const rail = new THREE.Mesh(new THREE.BoxGeometry(thick, thick, segLen + 0.04), mat);
         rail.position.set(midX, ry, midZ);

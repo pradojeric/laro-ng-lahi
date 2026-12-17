@@ -10,7 +10,7 @@ import {
 } from '../../entities/props';
 import { BASE, MAP_HALF, OBSTACLE_BOXES, OBSTACLES, type ObstacleKind } from './map';
 import { addTaguanScenery, type TaguanSceneryHandle } from './scenery';
-import { seekerTuning, type TaguanState } from './sim';
+import { audibleNoise, HIDER_IDS, seekerTuning, type TaguanState } from './sim';
 import { DustTrail, Particles } from '../../entities/particles';
 import { CONE_SLICES } from '../../entities/occlusion-cutout';
 
@@ -55,12 +55,12 @@ export class TaguanView {
   readonly props: THREE.Object3D[] = [];
   /** How far the seeker's cone reaches at each slice, after obstacles cut it short. */
   readonly coneReach = new Float32Array(CONE_SEGMENTS + 1);
-  private readonly hider: CharacterRig;
+  private readonly hiders: CharacterRig[];
   private readonly seeker: CharacterRig;
   private readonly cone: THREE.Mesh;
   private readonly conePositions: Float32Array;
   private readonly particles = new Particles();
-  private readonly hiderDust = new DustTrail(this.particles);
+  private readonly hiderDust = HIDER_IDS.map(() => new DustTrail(this.particles));
   private readonly seekerDust = new DustTrail(this.particles);
   private readonly scenery: TaguanSceneryHandle;
   /** "!" over the seeker's head once the hider is spotted. */
@@ -76,10 +76,18 @@ export class TaguanView {
       fog: true,
     });
     this.scenery = addTaguanScenery(this.scene);
-    this.hider = new CharacterRig({
-      shirt: asSeeker ? 0x3aa655 : 0x2f6fde,
-      accessory: asSeeker ? undefined : 'cap',
-      hairStyle: asSeeker ? 'bob' : 'spiky',
+    this.hiders = HIDER_IDS.map((_, i) => {
+      const player = !asSeeker && i === 0;
+      const rig = new CharacterRig({
+        shirt: player ? 0x2f6fde : [0x3aa655, 0xff9f1c, 0x9b5de5][i],
+        accessory: player ? 'cap' : undefined,
+        hairStyle: player ? 'spiky' : i === 1 ? 'parted' : 'bob',
+      });
+      const label = createLabelSprite(player ? 'You' : 'H' + (i + 1), { height: 0.46 });
+      label.position.y = 2.05;
+      rig.group.add(label);
+      rig.group.visible = false;
+      return rig;
     });
     this.seeker = new CharacterRig({
       shirt: asSeeker ? 0x2f6fde : 0xd64040,
@@ -125,33 +133,33 @@ export class TaguanView {
     this.cone.frustumCulled = false;
 
     this.alert.visible = false;
-    this.scene.add(this.hider.group, this.seeker.group, this.cone, this.particles.object, this.alert);
+    this.scene.add(...this.hiders.map(h => h.group), this.seeker.group, this.cone, this.particles.object, this.alert);
   }
 
   private noiseCooldown = 0;
 
   /** A ring of dust showing the sound a sprint makes; throttled so it reads as footfalls. */
-  onNoise(s: TaguanState): void {
+  private onNoise(pos: { x: number; z: number }): void {
     if (this.noiseCooldown > 0) return;
     this.noiseCooldown = 0.28;
-    this.particles.burst(s.noise.pos, { count: 14, color: 0xfff8e8, speed: 4, up: 0.6, life: 0.45, size: 0.08, y: 0.15 });
+    this.particles.burst(pos, { count: 14, color: 0xfff8e8, speed: 4, up: 0.6, life: 0.45, size: 0.08, y: 0.15 });
   }
 
   /** Called when the seeker first spots the hider. */
-  onSpotted(): void {
+  onSpotted(index: number): void {
     this.seeker.startle();
-    this.hider.startle();
+    this.hiders[index].startle();
   }
 
   /** Called when the seeker catches the hider. */
-  onCaught(): void {
+  onCaught(index: number): void {
     this.seeker.lunge();
-    this.hider.recoil();
+    this.hiders[index].recoil();
   }
 
   /** Called right after a round is won, before the hider is redrawn back at base. */
   onRoundWon(asSeeker = false): void {
-    const winner = asSeeker ? this.seeker : this.hider;
+    const winner = asSeeker ? this.seeker : this.hiders[0];
     const at = winner.group.position;
     for (const color of [0xffd23f, 0x9b5de5, 0x3d8bff]) {
       this.particles.burst({ x: at.x, z: at.z }, { count: 8, color, speed: 2.5, up: 6, life: 1.1, size: 0.13, y: 1 });
@@ -159,18 +167,24 @@ export class TaguanView {
     winner.celebrate();
   }
 
-  /** hiderVisible: false while a computer hider is out of the player's sight. */
-  sync(s: TaguanState, dt: number, hiderVisible = true): void {
+  sync(s: TaguanState, dt: number): void {
     this.noiseCooldown = Math.max(0, this.noiseCooldown - dt);
-    this.hider.group.visible = hiderVisible;
-    this.hider.setSprinting(s.sprinting);
-    this.hider.place(s.hider.pos, dt);
-    this.hider.setCrouch(s.crouching, dt);
-    this.hider.setGhost(s.hidden);
+    const noise = audibleNoise(s);
+    if (noise) this.onNoise(noise);
+    this.hiders.forEach((rig, i) => {
+      const h = s.hiders[i];
+      const frozen = !!s.runner && s.runner !== h;
+      rig.group.visible = !h.outcome && (s.playerRole === 'hider' || s.runner === h);
+      if (!rig.group.visible) return;
+      rig.setSprinting(h.sprinting && !frozen);
+      rig.place(h.pos, dt);
+      rig.setCrouch(h.crouching, dt);
+      rig.setGhost(h.hidden);
+      if (!frozen) this.hiderDust[i].update(h.pos, dt);
+    });
     this.seeker.setCounting(s.phase === 'counting');
     this.seeker.setSprinting(s.phase === 'racing');
     this.seeker.place(s.seeker.pos, dt, s.seeker.facing);
-    if (hiderVisible) this.hiderDust.update(s.hider.pos, dt);
     this.seekerDust.update(s.seeker.pos, dt);
     this.particles.update(dt);
     this.scenery.update(dt);

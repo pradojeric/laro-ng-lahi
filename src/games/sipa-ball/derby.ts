@@ -24,6 +24,8 @@ import {
 } from './ball.js';
 import { pitchTargetForOffset } from './ai.js';
 
+export const KANTO_DISTANCE = 26;
+export const BUBONG_DISTANCE = 30;
 export const DERBY_MAX_OUTS = 10;
 export const DERBY_GOLDEN_INTERVAL = 5;
 export const DERBY_STAR_THRESHOLDS: StarThresholds = [120, 260, 420];
@@ -63,7 +65,7 @@ export interface DerbyState {
 export type DerbyEvent =
   | { kind: 'pitch'; pitchNumber: number; isGolden: boolean; speed: number }
   | { kind: 'kick'; tier: KickTiming; pos: Vec2; speed: number; isGolden: boolean }
-  | { kind: 'strike'; strikes: number; reason: 'swing' | 'called' }
+  | { kind: 'strike'; strikes: number; reason: 'swing' | 'called'; timing?: 'early' | 'late' }
   | { kind: 'foul'; pos: Vec2; strikes: number }
   | {
       kind: 'homeRun';
@@ -93,10 +95,10 @@ export function derbyMultiplier(streak: number): number {
 /** Classifies a home-run landing distance (>= 22 m) into one of the 3 barangay tiers. */
 export function derbyZoneFor(distanceMeters: number): DerbyZoneResult | null {
   if (distanceMeters < DIAMOND.fenceRadius) return null;
-  if (distanceMeters >= 30) {
+  if (distanceMeters >= BUBONG_DISTANCE) {
     return { tier: 'bubong', label: 'Bubong Shot!', basePoints: 35 };
   }
-  if (distanceMeters >= 26) {
+  if (distanceMeters >= KANTO_DISTANCE) {
     return { tier: 'kanto', label: 'Kanto Shot!', basePoints: 20 };
   }
   return { tier: 'fence', label: 'Over the Fence!', basePoints: 10 };
@@ -176,11 +178,15 @@ function recordDerbyOut(
 
 function handleDerbyStrike(
   s: DerbyState,
-  reason: 'swing' | 'called',
+  reason: 'early' | 'late' | 'called',
   events: DerbyEvent[],
 ): void {
   s.strikes += 1;
-  events.push({ kind: 'strike', strikes: s.strikes, reason });
+  events.push({
+    kind: 'strike', strikes: s.strikes,
+    reason: reason === 'called' ? 'called' : 'swing',
+    timing: reason === 'called' ? undefined : reason,
+  });
   if (s.strikes >= 3) {
     recordDerbyOut(s, 'strikeout', events);
   } else {
@@ -197,7 +203,7 @@ function launchDerbyKick(
   events: DerbyEvent[],
 ): void {
   if (tier === 'none' || tier === 'early' || tier === 'late') {
-    handleDerbyStrike(s, 'swing', events);
+    handleDerbyStrike(s, tier === 'late' ? 'late' : 'early', events);
     return;
   }
 

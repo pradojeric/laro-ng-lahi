@@ -10,22 +10,23 @@ export const HUB_SPAWN: Vec2 = { x: 0, z: 5.5 };
 export const GAZEBO_CENTER: Vec2 = { x: 0, z: -1 };
 export const GAZEBO_BOX: Aabb = { minX: -2.25, maxX: 2.25, minZ: -3.25, maxZ: 1.25 };
 
-export interface HubPadSpec {
+export interface HubGame {
   id: GameId;
   pos: Vec2;
-  zone: string;
+  halfWidth: number;
+  halfDepth: number;
 }
 
-/** The 8 game portal pads spread across themed barangay zones. */
-export const HUB_PADS: HubPadSpec[] = [
-  { id: 'sipa', pos: { x: 4.5, z: 2.5 }, zone: 'Fiesta Plaza' },
-  { id: 'sipa-ball', pos: { x: 14, z: -13 }, zone: 'Covered Court' },
-  { id: 'agawan-base', pos: { x: -20, z: -13 }, zone: 'North Kalye' },
-  { id: 'tumbang-preso', pos: { x: -22.5, z: 2 }, zone: 'Residential Eskinita' },
-  { id: 'patintero', pos: { x: -4, z: 14 }, zone: 'Main Kalye' },
-  { id: 'taguan', pos: { x: 22, z: 6 }, zone: 'Mango Grove' },
-  { id: 'dodge-ball', pos: { x: 0, z: 21.5 }, zone: 'South Barangay' },
-  { id: 'street-boxing', pos: { x: -14, z: -17.2 }, zone: 'Barangay Hall' },
+/** The 8 game groups spread across themed barangay zones. */
+export const HUB_GAMES: HubGame[] = [
+  { id: 'sipa', pos: { x: 5, z: 2.5 }, halfWidth: 1.65, halfDepth: 1.5 },
+  { id: 'sipa-ball', pos: { x: 14, z: -14 }, halfWidth: 3, halfDepth: 1.8 },
+  { id: 'agawan-base', pos: { x: -21, z: -13 }, halfWidth: 3.4, halfDepth: 1.7 },
+  { id: 'tumbang-preso', pos: { x: -22.5, z: 2 }, halfWidth: 2.6, halfDepth: 1.7 },
+  { id: 'patintero', pos: { x: -4, z: 14 }, halfWidth: 3, halfDepth: 1.9 },
+  { id: 'taguan', pos: { x: 22, z: 6 }, halfWidth: 3, halfDepth: 2 },
+  { id: 'dodge-ball', pos: { x: 0, z: 22 }, halfWidth: 3, halfDepth: 2 },
+  { id: 'street-boxing', pos: { x: -15, z: -17.5 }, halfWidth: 1.1, halfDepth: 1.1 },
 ];
 
 export interface HubHouseSpec {
@@ -216,8 +217,8 @@ export const HUB_NPCS: HubNpcSpec[] = [
     behavior: 'stroll',
     points: [
       { x: 14, z: -2 },
-      { x: 20, z: -2 },
-      { x: 20, z: 10 },
+      { x: 18.8, z: -2 },
+      { x: 18.8, z: 10 },
       { x: 14, z: 10 },
     ],
   },
@@ -293,9 +294,17 @@ function boxAt(center: Vec2, half: number): Aabb {
   return { minX: center.x - half, maxX: center.x + half, minZ: center.z - half, maxZ: center.z + half };
 }
 
+const grove = HUB_GAMES.find((game) => game.id === 'taguan')!.pos;
+export const HIDING_SPOTS = [
+  { x: grove.x - 2.4, z: grove.z },
+  { x: grove.x + 2.4, z: grove.z },
+  { x: grove.x + 0.32, z: grove.z - 1.85 },
+];
+
 /** All solid AABB colliders in the hub. */
 export const HUB_COLLIDERS: Aabb[] = [
   GAZEBO_BOX,
+  ...HIDING_SPOTS.map((p) => boxAt(p, 0.5)),
   BARANGAY_HALL_BOX,
   boxAt(FLAGPOLE_POS, 0.35),
   CHAPEL_BOX,

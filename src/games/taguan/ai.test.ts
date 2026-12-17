@@ -33,7 +33,7 @@ describe('SeekerBrain', () => {
   it('never reads where the hider is', () => {
     const a = seekingState();
     const b = seekingState();
-    b.hider.pos = { x: -12, z: 12 };
+    b.hiders[0].pos = { x: -12, z: 12 };
     const ba = new SeekerBrain(nav, hidingSpots(), lcg(7));
     const bb = new SeekerBrain(nav, hidingSpots(), lcg(7));
     for (let i = 0; i < 600; i++) {
@@ -67,13 +67,13 @@ describe('SeekerBrain', () => {
     const s = seekingState();
     s.seeker = { pos: { x: 6, z: 0 }, facing: 0 };
     const noise = { x: 6, z: -5 };
-    s.noise = { pos: { ...noise }, radius: TUNING.sprintNoiseRadius };
+    s.hiders[0].noise = { pos: { ...noise }, radius: TUNING.sprintNoiseRadius };
     const brain = new SeekerBrain(nav, hidingSpots(), lcg(3));
     let closest = Infinity;
     let lookedAround = false;
     for (let i = 0; i < 60 * 3; i++) {
       const cmd = brain.think(s, DT);
-      if (i === 0) s.noise.radius = 0; // one burst of noise only
+      if (i === 0) s.hiders[0].noise.radius = 0; // one burst of noise only
       moveSeeker(s, cmd);
       closest = Math.min(closest, distance(s.seeker.pos, noise));
       if (closest < 0.5 && cmd.aim) lookedAround = true;
@@ -87,7 +87,7 @@ describe('SeekerBrain', () => {
       const s = seekingState();
       s.level = level;
       s.seeker = { pos: { x: 6, z: 0 }, facing: Math.PI };
-      s.noise = { pos: { x: 6, z: 7.5 }, radius: TUNING.sprintNoiseRadius };
+      s.hiders[0].noise = { pos: { x: 6, z: 7.5 }, radius: TUNING.sprintNoiseRadius };
       const brain = new SeekerBrain(nav, hidingSpots(), () => 0);
       brain.think(s, DT);
       return brain.destination?.z === 7.5;

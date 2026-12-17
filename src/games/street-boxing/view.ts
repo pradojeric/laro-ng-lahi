@@ -52,7 +52,7 @@ interface BoxerVisual {
   downVisual: number;
 }
 
-function makeGlove(mat: THREE.MeshStandardMaterial): THREE.Group {
+export function makeGlove(mat: THREE.MeshStandardMaterial): THREE.Group {
   const g = new THREE.Group();
   const main = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 12), mat);
   main.scale.set(0.95, 0.92, 1.18);

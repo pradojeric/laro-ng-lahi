@@ -120,20 +120,22 @@ export class HubNpcs {
   }
 
   /** Softly pushes the player away from overlapping an NPC without snagging. */
-  separatePlayer(pos: Vec2, playerRadius: number): Vec2 {
+  separatePlayer(pos: Vec2, playerRadius: number, players: readonly Vec2[]): Vec2 {
     let x = pos.x;
     let z = pos.z;
     const minDist = playerRadius + NPC_RADIUS;
-    for (const actor of this.actors) {
-      const dx = x - actor.pos.x;
-      const dz = z - actor.pos.z;
+    const separate = (other: Vec2) => {
+      const dx = x - other.x;
+      const dz = z - other.z;
       const d = Math.hypot(dx, dz);
       if (d > 1e-4 && d < minDist) {
         const push = (minDist - d) * 0.65;
         x += (dx / d) * push;
         z += (dz / d) * push;
       }
-    }
+    };
+    for (const actor of this.actors) separate(actor.pos);
+    for (const player of players) separate(player);
     return { x, z };
   }
 }

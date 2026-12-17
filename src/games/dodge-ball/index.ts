@@ -3,17 +3,13 @@ import type { GameScene, SceneContext } from '../../core/scene-manager';
 import { disposeObject } from '../../core/scene-manager';
 import { Footsteps } from '../../core/audio';
 import { OcclusionCutout } from '../../entities/occlusion-cutout';
-import { starLine } from '../../ui/stars';
+import { Match, Charge } from './match';
 import type { HudActionButton } from '../../ui/hud';
 import { DodgerBrain, ThrowerBrain } from './ai';
 import { playDodgeBallFeedback } from './feedback';
 import {
-  createDodgeBallState,
-  dodgeBallScore,
-  dodgeBallStars,
+  DODGER_LIVES,
   EVASION_SPEC,
-  NORTH_THROWER_ID,
-  PLAYER_DODGER_ID,
   SOUTH_THROWER_ID,
   stepDodgeBall,
   THROW_SPEC,
@@ -30,12 +26,12 @@ function hearts(n: number): string {
 function statusLines(state: DodgeBallState): string[] {
   const time = `Time: ${Math.ceil(state.timeLeft)}s`;
   if (state.playerRole === 'dodger') {
-    const me = state.dodgers.find((d) => d.id === PLAYER_DODGER_ID);
+    const me = state.dodgers.find((d) => d.isPlayer);
     const incoming = state.ball.phase === 'winding' || state.ball.phase === 'flying'
-      ? (state.ball.kind === 'high' ? 'Incoming: HIGH — Duck!' : state.ball.kind === 'low' ? 'Incoming: LOW — Jump!' : 'Incoming: FASTBALL — Dash!')
+      ? (state.ball.kind === 'high' ? 'Incoming: HIGH — Duck or catch!' : state.ball.kind === 'low' ? 'Incoming: LOW — Jump!' : 'Incoming: FASTBALL — Dash!')
       : 'Watch the throwers on both lines!';
     return [
-      `Lives: ${hearts(me?.lives ?? 0)}  ${starLine(dodgeBallStars({ ...state, won: true }))}`,
+      `Lives: ${hearts(me?.lives ?? 0)}  Team: ${state.dodgers.reduce((n, d) => n + d.lives, 0)}/${state.dodgers.length * DODGER_LIVES}`,
       `Clean Dodges: ${state.cleanDodges} · Streak: ${state.dodgeStreak}`,
       time,
       incoming,
@@ -45,10 +41,10 @@ function statusLines(state: DodgeBallState): string[] {
   const alive = state.dodgers.filter((d) => !d.out).length;
   const holding = state.ball.phase === 'held' && state.ball.holderId === SOUTH_THROWER_ID;
   const cue = holding
-    ? 'Your ball! Pick High, Low, or Fastball.'
+    ? 'Hold to charge · Release to throw'
     : state.ball.phase === 'winding' && state.ball.holderId === SOUTH_THROWER_ID
       ? 'Throwing...'
-      : 'Partner has the ball — get ready to catch!';
+      : 'Watch the rally';
   return [
     `Dodgers Left: ${alive} / ${state.dodgers.length} · Hits: ${state.hitsLanded}`,
     time,
@@ -56,62 +52,71 @@ function statusLines(state: DodgeBallState): string[] {
   ];
 }
 
-function resultFor(state: DodgeBallState): { headline: string; lines: string[] } {
-  if (state.playerRole === 'dodger') {
-    const lives = state.dodgers.find((d) => d.id === PLAYER_DODGER_ID)?.lives ?? 0;
-    return {
-      headline: state.won ? 'Panalo! (You survived!)' : 'Tama ka! (Eliminated)',
-      lines: [
-        `Lives remaining: ${lives} / 3`,
-        `Clean dodges: ${state.cleanDodges} (best streak ${state.bestStreak})`,
-        `Score: ${dodgeBallScore(state)}`,
-      ],
-    };
-  }
-  return {
-    headline: state.won ? 'Panalo! (All dodgers out!)' : 'Time up! (Dodgers survived)',
-    lines: [
-      `Dodgers eliminated: ${state.eliminations} / ${state.dodgers.length}`,
-      `Total hits landed: ${state.hitsLanded}`,
-      `Score: ${dodgeBallScore(state)}`,
-    ],
-  };
-}
-
 export function createDodgeBall(ctx: SceneContext, role: Role): GameScene {
-  const asThrower = role === 'it';
-  const state = createDodgeBallState(asThrower ? 'thrower' : 'dodger');
+  const match = new Match(role === 'it' ? 'thrower' : 'dodger');
+  let state = match.state;
+  let asThrower = state.playerRole === 'thrower';
   const view = new DodgeBallView(state);
   const steps = new Footsteps(ctx.audio);
-
-  const throwerBrains = asThrower
-    ? [new ThrowerBrain(NORTH_THROWER_ID)]
-    : [new ThrowerBrain(SOUTH_THROWER_ID), new ThrowerBrain(NORTH_THROWER_ID)];
-
-  const dodgerBrains = state.dodgers
-    .filter((d) => !d.isPlayer)
-    .map((d, i) => new DodgerBrain(d.id, i + 1));
-
-  let pendingTrigger: ActionSlot | null = null;
+  const levels = ['Easy', 'Normal', 'Hard'];
+  let level = -1;
+  let throwerBrains: ThrowerBrain[] = [];
+  let dodgerBrains: DodgerBrain[] = [];
+  let pending: Pick<DodgeBallInput, 'trigger' | 'charge'> = {};
+  const charge = new Charge();
+  let keyboard: ActionSlot | null = null;
+  let slow = 0;
+  let breakTime = 0;
   let aim: Vec2 | null = null;
-  let finished = false;
-  let lastSecond = Math.ceil(state.timeLeft);
+  let lastSecond = 60;
 
-  const triggerSlot = (slot: ActionSlot): void => {
-    if (state.over) return;
-    pendingTrigger = slot;
-  };
+  function cancel() {
+    pending = {};
+    keyboard = null;
+    charge.cancel();
+  }
+  window.addEventListener('blur', cancel);
+  window.addEventListener('pointercancel', cancel, true);
+
+  function startRound(choice: number) {
+    level = choice;
+    state = match.state;
+    asThrower = state.playerRole === 'thrower';
+    throwerBrains = state.throwers.filter(t => !t.isPlayer).map(t => new ThrowerBrain(t.id, level));
+    dodgerBrains = state.dodgers.map((d, i) => new DodgerBrain(d.id, i + 1, level));
+    aim = null;
+    slow = 0;
+    cancel();
+    ctx.hud.setHelp(asThrower
+      ? 'A/D move · Pointer aim · Hold to charge, release to throw'
+      : 'WASD move · Follow gold ring · Catch high to revive');
+  }
+
+  function triggerSlot(slot: ActionSlot) {
+    if (state.over || level < 0) return;
+    if (!asThrower) pending = { trigger: slot };
+    else if (state.ball.phase === 'held' && state.ball.holderId === SOUTH_THROWER_ID) charge.start(slot);
+  }
+
+  function release(slot: ActionSlot) {
+    const shot = charge.release(slot);
+    if (shot) pending = shot;
+  }
 
   const playerPos = (): Vec2 | null => {
     if (asThrower) return state.throwers.find((t) => t.id === SOUTH_THROWER_ID)?.pos ?? null;
-    return state.dodgers.find((d) => d.id === PLAYER_DODGER_ID)?.pos ?? null;
+    return state.dodgers.find((d) => d.isPlayer)?.pos ?? null;
   };
 
   const cutout = new OcclusionCutout(playerPos).add(...view.props);
 
   const buildActionButtons = (): HudActionButton[] => {
+    if (level < 0) return levels.map((label, i) => ({
+      id: label, label, keyLabel: String(i + 1), cooldown: 0, active: false,
+      disabled: false, onTrigger: () => startRound(i),
+    }));
     if (!asThrower) {
-      const me = state.dodgers.find((d) => d.id === PLAYER_DODGER_ID);
+      const me = state.dodgers.find((d) => d.isPlayer);
       const disabled = !me || me.out || state.over;
       return [
         {
@@ -147,6 +152,11 @@ export function createDodgeBall(ctx: SceneContext, role: Role): GameScene {
           disabled,
           onTrigger: () => triggerSlot('slot3'),
         },
+        {
+          id: 'catch', label: 'Catch', hint: 'High · Revive', keyLabel: 'F', accent: '#368953',
+          cooldown: me ? me.cooldowns.catch / EVASION_SPEC.catch.cooldown : 0,
+          active: me?.evasion === 'catch', disabled, onTrigger: () => triggerSlot('slot4'),
+        },
       ];
     }
 
@@ -162,9 +172,10 @@ export function createDodgeBall(ctx: SceneContext, role: Role): GameScene {
         keyLabel: 'Q',
         accent: '#e63946',
         cooldown: me ? me.cooldowns.high / THROW_SPEC.high.cooldown : 0,
-        active: winding && state.ball.kind === 'high',
+        active: charge.slot === 'slot1' || (winding && state.ball.kind === 'high'),
         disabled,
         onTrigger: () => triggerSlot('slot1'),
+        onRelease: () => release('slot1'),
       },
       {
         id: 'low-throw',
@@ -173,9 +184,10 @@ export function createDodgeBall(ctx: SceneContext, role: Role): GameScene {
         keyLabel: 'Space',
         accent: '#2ec4b6',
         cooldown: me ? me.cooldowns.low / THROW_SPEC.low.cooldown : 0,
-        active: winding && state.ball.kind === 'low',
+        active: charge.slot === 'slot2' || (winding && state.ball.kind === 'low'),
         disabled,
         onTrigger: () => triggerSlot('slot2'),
+        onRelease: () => release('slot2'),
       },
       {
         id: 'fastball',
@@ -184,48 +196,58 @@ export function createDodgeBall(ctx: SceneContext, role: Role): GameScene {
         keyLabel: 'E',
         accent: '#f4a21d',
         cooldown: me ? me.cooldowns.fast / THROW_SPEC.fast.cooldown : 0,
-        active: winding && state.ball.kind === 'fast',
+        active: charge.slot === 'slot3' || (winding && state.ball.kind === 'fast'),
         disabled,
         onTrigger: () => triggerSlot('slot3'),
+        onRelease: () => release('slot3'),
       },
     ];
   };
 
-  ctx.hud.setHelp(
-    asThrower
-      ? 'A/D or Arrows: strafe · Mouse: aim · Q / Space / E (or buttons): High, Low, Fastball · Esc: pause'
-      : 'WASD / Arrows: move · Q / Space / E (or buttons): Duck, Jump, Dash · Esc: pause',
-  );
+  ctx.hud.setHelp('Choose difficulty · 1 Easy · 2 Normal · 3 Hard · Enter for Normal');
   ctx.hud.setActionButtons(buildActionButtons());
+
+  // The isometric projection spans both baseline corners diagonally.
+  const courtSize = () => Math.max(22, 25 * window.innerHeight / window.innerWidth);
 
   return {
     id: 'dodge-ball',
     scene: view.scene,
     cutout,
-    viewSize: 11.5,
+    viewSize: courtSize(),
+    cameraViewSize: courtSize,
     tune: 'game',
 
     fixedUpdate(dt, input) {
+      if (level < 0 || match.finished) return;
+      if (breakTime > 0) {
+        breakTime = Math.max(0, breakTime - dt);
+        if (!breakTime) startRound(level);
+        return;
+      }
+      if (slow > 0) {
+        slow -= dt;
+        dt *= 0.4;
+      }
+      charge.tick(dt);
       aim = asThrower ? input.aim : null;
-      const trigger = pendingTrigger;
-      pendingTrigger = null;
-
-      const playerInput: DodgeBallInput = { ...input, trigger };
+      const playerInput = { ...input, ...pending };
+      pending = {};
       const inputs: Record<string, DodgeBallInput> = {};
-
-      if (asThrower) {
-        inputs[SOUTH_THROWER_ID] = playerInput;
-      } else {
-        inputs[PLAYER_DODGER_ID] = playerInput;
-      }
-
+      const controlled = state.dodgers.find(d => d.isPlayer);
       for (const b of throwerBrains) inputs[b.id] = b.think(state, dt);
-      for (const b of dodgerBrains) inputs[b.id] = b.think(state, dt);
-
-      for (const e of stepDodgeBall(state, inputs, dt)) {
-        playDodgeBallFeedback(ctx, view, state, e);
+      for (const b of dodgerBrains) {
+        if (b.id !== controlled?.id) inputs[b.id] = b.think(state, dt);
       }
-
+      inputs[controlled?.id ?? SOUTH_THROWER_ID] = playerInput;
+      for (const e of stepDodgeBall(state, inputs, dt)) {
+        playDodgeBallFeedback(ctx, view, state, e, controlled?.id);
+        if (e.kind === 'dodged' && controlled && e.dodgerId === controlled.id &&
+            controlled.evasionDuration - controlled.evasionTimer < 0.12) {
+          slow = 0.24;
+          ctx.hud.toast('Perfect dodge!');
+        }
+      }
       const me = playerPos();
       if (me) steps.update(me);
 
@@ -233,42 +255,61 @@ export function createDodgeBall(ctx: SceneContext, role: Role): GameScene {
       if (second !== lastSecond && second <= 5 && second > 0) ctx.audio.play('tick', 0.6);
       lastSecond = second;
 
-      if (state.over && !finished) {
-        finished = true;
-        const stars = dodgeBallStars(state);
+      if (state.over) {
+        cancel();
+        match.advance();
+        if (!match.finished) {
+          breakTime = 2;
+          ctx.hud.toast(state.won ? 'Round won! Switch sides' : 'Round lost! Switch sides');
+          return;
+        }
         ctx.finishGame({
-          gameId: 'dodge-ball',
-          role,
-          won: state.won,
-          score: dodgeBallScore(state),
-          stars,
-          ...resultFor(state),
+          gameId: 'dodge-ball', role, won: match.wins === 2, score: match.score, stars: match.stars,
+          headline: match.wins === 2 ? 'Panalo!' : 'Talo!',
+          lines: [`${levels[level]} · ${match.wins}–${match.losses}`, `Average score: ${match.score}`],
         });
       }
     },
 
+    onPause: cancel,
     frameUpdate(frameDt) {
-      if (ctx.pressed('KeyQ', 'Digit1')) triggerSlot('slot1');
-      if (ctx.pressed('Space', 'Digit2')) triggerSlot('slot2');
-      if (ctx.pressed('KeyE', 'Digit3')) triggerSlot('slot3');
-
-      view.sync(state, frameDt, aim);
-      ctx.hud.setStatus(
-        asThrower ? 'Dodge Ball · Thrower' : 'Dodge Ball · Dodger',
-        statusLines(state),
-        state.timeLeft <= 10 && !state.over,
-      );
-      ctx.hud.setActionButtons(buildActionButtons());
+      if (match.finished) return;
+      if (level < 0) {
+        ctx.hud.setStatus('Batuhang Bola', ['Choose difficulty', '2 throwers vs 5 dodgers · First to two wins']);
+        if (ctx.pressed('Digit1')) startRound(0);
+        else if (ctx.pressed('Digit2', 'Enter')) startRound(1);
+        else if (ctx.pressed('Digit3')) startRound(2);
+      } else if (!breakTime) {
+        const keys = [['KeyQ','Digit1'], ['Space','Digit2'], ['KeyE','Digit3'], ['KeyF','Digit4']];
+        keys.forEach((codes, i) => {
+          const slot = (['slot1','slot2','slot3','slot4'] as const)[i];
+          if (asThrower && i === 3) return;
+          if (ctx.pressed(...codes) && !charge.slot) {
+            triggerSlot(slot);
+            if (charge.slot) keyboard = slot;
+          }
+          if (keyboard === slot && !ctx.held(...codes)) {
+            release(slot);
+            keyboard = null;
+          }
+        });
+        const lines = statusLines(state);
+        if (charge.slot) lines[2] = `Power ${Math.round(charge.power * 100)}% · Release to throw`;
+        ctx.hud.setStatus(`R${1 + match.wins + match.losses} · ${match.wins}–${match.losses} · ${asThrower ? 'Thrower' : 'Dodger'}`, lines, state.timeLeft <= 10);
+      } else {
+        ctx.hud.setStatus(`Match · ${match.wins}–${match.losses}`, [`Next up: ${match.state.playerRole}`]);
+      }
+      view.sync(state, slow > 0 ? frameDt * 0.4 : frameDt, aim, charge.power);
+      ctx.hud.setActionButtons(breakTime ? null : buildActionButtons());
     },
 
     cameraFocus() {
-      const p = playerPos();
-      if (!p) return { x: 0, z: 0 };
-      // Gently follow the player while keeping both baselines readable on screen.
-      return { x: p.x * 0.35, z: p.z * 0.32 };
+      return { x: 0, z: 0 };
     },
 
     dispose() {
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pointercancel', cancel, true);
       ctx.hud.setActionButtons(null);
       disposeObject(view.scene);
     },

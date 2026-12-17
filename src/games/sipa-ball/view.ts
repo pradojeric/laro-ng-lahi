@@ -5,7 +5,8 @@ import { disposeObject } from '../../core/scene-manager.js';
 import { createAmbientMotes, updateBanderitas, type AmbientMotesHandle } from '../../entities/ambient.js';
 import { CharacterRig, type CharacterLook } from '../../entities/character.js';
 import { DustTrail, Particles } from '../../entities/particles.js';
-import { DIAMOND, HOME } from './diamond.js';
+import { controlledRunner, lockedTarget } from './guidance.js';
+import { BASES, DIAMOND, HOME, distFromHome } from './diamond.js';
 import { BALL, kickTimingTier, type BallState, type KickTiming } from './ball.js';
 import { battingTeam, type SipaBallState, type TeamSide, type ThrowTarget } from './sim.js';
 import type { DerbyState } from './derby.js';
@@ -116,6 +117,8 @@ export class SipaBallView {
   private readonly dropLine: THREE.Mesh;
 
   private readonly timingGroup = new THREE.Group();
+  private readonly approach = new THREE.Group();
+  private readonly nextBaseMarker = flatRing(1.04, 1.28, 0xffd23f, 0.96, 4);
   private readonly timingOuter: THREE.Mesh;
   private readonly timingInner: THREE.Mesh;
   private readonly landingGroup = new THREE.Group();
@@ -190,7 +193,19 @@ export class SipaBallView {
     this.timingGroup.position.set(HOME.x, 0.028, HOME.z);
     this.timingOuter = flatRing(DIAMOND.timingGoodRadius - 0.1, DIAMOND.timingGoodRadius, 0xffffff, 0.65, 36);
     this.timingInner = flatRing(DIAMOND.timingSweetRadius - 0.08, DIAMOND.timingSweetRadius, 0x2ee66b, 0.78, 28);
-    this.timingGroup.add(this.timingOuter, this.timingInner);
+    // Gaps between the four arcs keep the pitch lane and aim arrow clear.
+    const arc = new THREE.RingGeometry(0.91, 1, 12, 1, -Math.PI / 8, Math.PI / 4);
+    const ink = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
+    for (let i = 0; i < 4; i++) {
+      const tick = new THREE.Mesh(arc, ink);
+      tick.rotation.x = -Math.PI / 2;
+      tick.rotation.z = i * Math.PI / 2;
+      this.approach.add(tick);
+    }
+    this.approach.position.y = 0.016;
+    this.timingGroup.add(this.timingOuter, this.timingInner, this.approach);
+    this.nextBaseMarker.visible = false;
+    this.scene.add(this.nextBaseMarker);
     this.timingGroup.visible = false;
     this.scene.add(this.timingGroup);
 
@@ -316,6 +331,13 @@ export class SipaBallView {
     const playerBatting = battingTeam(state) === 'player';
     const showTiming = playerBatting && (state.phase === 'ready' || state.phase === 'pitch');
 
+    const runner = controlledRunner(state);
+    this.nextBaseMarker.visible = !!runner;
+    if (runner) {
+      const base = BASES[runner.targetBase];
+      this.nextBaseMarker.position.set(base.x, 0.045, base.z);
+    }
+    const target = lockedTarget(state);
     let aimOrigin: Vec2 | null = null;
     let aimDir: Vec2 = state.aimDir;
     let aimScale = 1;
@@ -327,13 +349,13 @@ export class SipaBallView {
       const holder = state.fielders.find((f) => f.hasBall && f.team === 'player');
       if (holder) {
         aimOrigin = holder.pos;
-        if (state.phase === 'live' && state.throwTarget) {
-          const dx = state.throwTarget.pos.x - holder.pos.x;
-          const dz = state.throwTarget.pos.z - holder.pos.z;
+        if (target) {
+          const dx = target.pos.x - holder.pos.x;
+          const dz = target.pos.z - holder.pos.z;
           const dist = Math.hypot(dx, dz);
           if (dist > 0.1) aimDir = { x: dx, z: dz };
           aimScale = Math.min(1.55, Math.max(0.55, dist / 4.2));
-          aimColor = state.throwTarget.kind === 'runner' ? 0xf97316 : 0x10b981;
+          aimColor = target.kind === 'runner' ? 0xf97316 : 0x10b981;
         } else {
           aimScale = state.phase === 'ready' ? 0.75 + state.pitchCharge * 0.65 : 1.05;
           aimColor = 0x38bdf8;
@@ -341,7 +363,7 @@ export class SipaBallView {
       }
     }
     this.syncCommon(
-      actors, state.ball, state.controlledId, showTiming, aimOrigin, aimDir, aimScale, aimColor, state.throwTarget, dt,
+      actors, state.ball, state.controlledId, showTiming, aimOrigin, aimDir, aimScale, aimColor, target, dt,
     );
   }
 
@@ -477,13 +499,22 @@ export class SipaBallView {
     this.timingGroup.visible = visible;
     if (!visible) return;
     const tier = kickTimingTier(ball);
+    const reduced = document.documentElement.dataset.reducedMotion === 'true';
+    this.approach.visible = ball.mode === 'pitched' && tier !== 'late' && (!reduced || tier === 'good' || tier === 'sweet');
+    if (this.approach.visible) {
+      const distance = distFromHome(ball.pos);
+      const radius = tier === 'sweet' ? DIAMOND.timingSweetRadius
+        : reduced ? DIAMOND.timingGoodRadius : Math.min(3, distance);
+      this.approach.scale.setScalar(radius + 0.18);
+    }
     const outerMat = this.timingOuter.material as THREE.MeshBasicMaterial;
     const innerMat = this.timingInner.material as THREE.MeshBasicMaterial;
     outerMat.color.setHex(tier === 'sweet' ? 0x2ee66b : tier === 'good' ? 0xffd23f : 0xf8f6f0);
     outerMat.opacity = tier === 'sweet' ? 0.96 : tier === 'good' ? 0.88 : 0.52;
-    innerMat.color.setHex(tier === 'sweet' ? 0x2ee66b : tier === 'good' ? 0xffd23f : 0x94a3b8);
-    innerMat.opacity = tier === 'sweet' ? 1.0 : tier === 'good' ? 0.85 : 0.6;
-    this.timingInner.scale.setScalar(tier === 'sweet' ? 1.12 + Math.sin(this.animTime * 24) * 0.08 : 1.0);
+    innerMat.color.setHex(tier === 'sweet' ? 0x2ee66b : 0x94a3b8);
+    innerMat.opacity = tier === 'sweet' ? 1.0 : 0.6;
+    // One lit ring for good contact, two for the sweet spot.
+    this.timingInner.visible = tier !== 'good';
   }
 
   private syncLandingRing(ball: Readonly<BallState>): void {

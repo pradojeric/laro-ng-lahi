@@ -146,6 +146,54 @@ describe('rubber ball physics', () => {
     expect(ball.y).toBeCloseTo(BALL.radius, 3);
   });
 
+  it.each([
+    ['rolling', BALL.radius, 1],
+    ['low fly', 1, 0],
+    ['high bounce', 3, 1],
+    ['touching the rail', DIAMOND.railHeight + DIAMOND.railThickness / 2 + BALL.radius, 0],
+  ] as const)('rebounds a %s kick into play without scoring', (_, y, bounces) => {
+    const ball = createBall(HOME);
+    launchKick(ball, { x: -21.9, z: 0 }, { x: -1, z: 0 }, 18, 0);
+    ball.y = y;
+    ball.bounces = bounces;
+    const result = stepBall(ball, 1 / 60);
+    expect(result.crossedFenceAir).toBe(false);
+    expect(ball.clearedFence).toBe(false);
+    expect(ball.vel.x).toBeGreaterThan(0);
+    expect(distance(ball.pos, HOME)).toBeLessThan(DIAMOND.fenceRadius);
+    expect(ball.maxDistance).toBeLessThan(DIAMOND.fenceRadius);
+  });
+
+  it('judges clearance at the fence even when a fast kick descends below it within one tick', () => {
+    const ball = createBall(HOME);
+    launchKick(ball, { x: -21.98, z: 0 }, { x: -1, z: 0 }, 22, -9);
+    ball.y = 1.55;
+    expect(stepBall(ball, 1 / 60).crossedFenceAir).toBe(true);
+    expect(ball.y - BALL.radius).toBeLessThan(DIAMOND.railHeight);
+    expect(stepBall(ball, 1 / 60).crossedFenceAir).toBe(false);
+    expect(distance(ball.pos, HOME)).toBeGreaterThan(22);
+  });
+
+  it('keeps a low shot inside the foul margin without making it fair', () => {
+    const ball = createBall(HOME);
+    launchKick(ball, { x: 5.4, z: -15 }, { x: 0.8, z: -0.6 }, 20, 0);
+    stepBall(ball, 1 / 60);
+    expect(ball.pos.x).toBeLessThanOrEqual(DIAMOND.foulMargin);
+    expect(ball.vel.x).toBeLessThan(0);
+    expect(isFairPoint(ball.pos)).toBe(false);
+  });
+
+  it('keeps a deep foul kick foul through its first landing', () => {
+    const ball = createBall(HOME);
+    launchKick(ball, HOME, { x: 0.34, z: -0.94 }, 25, 14);
+    for (let i = 0; i < 150 && !ball.bounces; i++) {
+      stepBall(ball, 1 / 60);
+      expect(ball.clearedFence).toBe(false);
+    }
+    expect(ball.bounces).toBe(1);
+    expect(isFairPoint(ball.pos)).toBe(false);
+  });
+
   it('detects home runs crossing the 22m fence in the air', () => {
     const ball = createBall(HOME);
     launchKick(ball, HOME, CENTER_FIELD_DIR, 22, 13);

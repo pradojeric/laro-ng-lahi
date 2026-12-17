@@ -89,7 +89,7 @@ export interface SipaBallState {
 export type SipaBallEvent =
   | { kind: 'pitch'; speed: number; curve: number }
   | { kind: 'kick'; tier: KickTiming; byTeam: TeamSide; pos: Vec2; speed: number }
-  | { kind: 'strike'; strikes: number; reason: 'swing' | 'called' }
+  | { kind: 'strike'; strikes: number; reason: 'swing' | 'called'; timing?: 'early' | 'late' }
   | { kind: 'foul'; pos: Vec2; strikes: number }
   | { kind: 'flyCatch'; fielderId: string; pos: Vec2 }
   | { kind: 'throw'; by: string; target: Vec2 }
@@ -265,9 +265,13 @@ function computeKickAim(cmd: InputCommand): Vec2 {
   return aimAngleToDir(clamp(sprayAngleOf(raw), -Math.PI * 0.34, Math.PI * 0.34));
 }
 
-function handleStrike(s: SipaBallState, reason: 'swing' | 'called', events: SipaBallEvent[]): void {
+function handleStrike(s: SipaBallState, reason: 'early' | 'late' | 'called', events: SipaBallEvent[]): void {
   s.strikes += 1;
-  events.push({ kind: 'strike', strikes: s.strikes, reason });
+  events.push({
+    kind: 'strike', strikes: s.strikes,
+    reason: reason === 'called' ? 'called' : 'swing',
+    timing: reason === 'called' || s.half === 'bottom' ? undefined : reason,
+  });
   if (s.strikes >= 3) {
     s.strikes = 0;
     const batter = s.runners.find((r) => r.id === s.batterId) ?? null;
@@ -286,7 +290,7 @@ function handleStrike(s: SipaBallState, reason: 'swing' | 'called', events: Sipa
 
 function executeKick(s: SipaBallState, aimDir: Vec2, tier: KickTiming, events: SipaBallEvent[]): void {
   if (tier !== 'sweet' && tier !== 'good') {
-    handleStrike(s, 'swing', events);
+    handleStrike(s, tier === 'late' ? 'late' : 'early', events);
     return;
   }
   const sweet = tier === 'sweet';

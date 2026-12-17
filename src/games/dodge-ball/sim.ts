@@ -32,6 +32,8 @@ const DODGER_SPAWNS: Vec2[] = [
   { x: 0, z: 0 },
   { x: -3.2, z: -1.6 },
   { x: 3.2, z: 1.6 },
+  { x: -3, z: 3.7 },
+  { x: 3, z: -3.7 },
 ];
 
 function makeDodger(id: string, isPlayer: boolean, pos: Vec2): Dodger {
@@ -48,7 +50,7 @@ function makeDodger(id: string, isPlayer: boolean, pos: Vec2): Dodger {
     evasionDuration: 0,
     dashDir: { x: 1, z: 0 },
     y: 0,
-    cooldowns: { duck: 0, jump: 0, dash: 0 },
+    cooldowns: { duck: 0, jump: 0, catch: 0, dash: 0 },
   };
 }
 
@@ -65,17 +67,8 @@ function makeThrower(id: string, side: 'north' | 'south', isPlayer: boolean): Th
 }
 
 export function createDodgeBallState(playerRole: DodgeBallRole): DodgeBallState {
-  const dodgers: Dodger[] = playerRole === 'dodger'
-    ? [
-        makeDodger(PLAYER_DODGER_ID, true, DODGER_SPAWNS[0]),
-        makeDodger('ai-dodger-1', false, DODGER_SPAWNS[1]),
-        makeDodger('ai-dodger-2', false, DODGER_SPAWNS[2]),
-      ]
-    : [
-        makeDodger('ai-dodger-1', false, DODGER_SPAWNS[0]),
-        makeDodger('ai-dodger-2', false, DODGER_SPAWNS[1]),
-        makeDodger('ai-dodger-3', false, DODGER_SPAWNS[2]),
-      ];
+  const dodgers = DODGER_SPAWNS.map((pos, i) =>
+    makeDodger(i === 0 ? PLAYER_DODGER_ID : `ai-dodger-${i}`, playerRole === 'dodger' && i === 0, pos));
 
   const south = makeThrower(SOUTH_THROWER_ID, 'south', playerRole === 'thrower');
   const north = makeThrower(NORTH_THROWER_ID, 'north', false);
@@ -83,6 +76,7 @@ export function createDodgeBallState(playerRole: DodgeBallRole): DodgeBallState 
 
   return {
     playerRole,
+    eliminated: [],
     timeLeft: ROUND_SECONDS,
     elapsed: 0,
     over: false,
@@ -90,6 +84,7 @@ export function createDodgeBallState(playerRole: DodgeBallRole): DodgeBallState 
     dodgers,
     throwers: [south, north],
     ball: {
+      serial: 0, power: 0,
       phase: 'held',
       holderId: starter.id,
       fromId: null,
@@ -123,7 +118,7 @@ export function doesEvasionBeatThrow(evasion: EvasionKind, throwKind: ThrowKind)
 function slotToEvasion(slot: ActionSlot): Exclude<EvasionKind, 'none'> {
   if (slot === 'slot1') return 'duck';
   if (slot === 'slot2') return 'jump';
-  return 'dash';
+  return slot === 'slot4' ? 'catch' : 'dash';
 }
 
 function slotToThrowKind(slot: ActionSlot): ThrowKind {
@@ -141,6 +136,7 @@ function stepDodger(d: Dodger, input: DodgeBallInput | undefined, dt: number, ev
   if (d.out) return;
 
   d.invuln = Math.max(0, d.invuln - dt);
+  d.cooldowns.catch = Math.max(0, d.cooldowns.catch - dt);
   d.cooldowns.duck = Math.max(0, d.cooldowns.duck - dt);
   d.cooldowns.jump = Math.max(0, d.cooldowns.jump - dt);
   d.cooldowns.dash = Math.max(0, d.cooldowns.dash - dt);
@@ -233,16 +229,17 @@ function stepThrower(
       aimDir = normalize({ x: raw.x, z: t.side === 'south' ? -Math.max(1.5, Math.abs(raw.x) * 0.45) : Math.max(1.5, Math.abs(raw.x) * 0.45) });
     }
   }
-  t.facing = aimDir;
+  t.facing = isWinding ? state.ball.aimDir : aimDir;
 
   // Trigger High / Low / Fastball throw when holding the ball.
   const trigger = input?.trigger ?? null;
-  if (trigger && state.ball.phase === 'held' && state.ball.holderId === t.id) {
+  if (trigger && trigger !== 'slot4' && state.ball.phase === 'held' && state.ball.holderId === t.id) {
     const kind = slotToThrowKind(trigger);
     if (t.cooldowns[kind] <= 0) {
       const spec = THROW_SPEC[kind];
       state.ball.phase = 'winding';
       state.ball.kind = kind;
+      state.ball.power = clamp(input?.charge ?? 0, 0, 1);
       state.ball.windupTimer = spec.windup;
       state.ball.windupDuration = spec.windup;
       state.ball.aimDir = aimDir;
@@ -271,7 +268,7 @@ function stepBall(state: DodgeBallState, dt: number, events: DodgeBallEvent[]): 
       return;
     }
     b.windupTimer -= dt;
-    b.aimDir = holder.facing;
+
     b.pos = add(holder.pos, scale(holder.facing, 0.45));
     b.y = THROW_SPEC[b.kind].y;
 
@@ -280,7 +277,8 @@ function stepBall(state: DodgeBallState, dt: number, events: DodgeBallEvent[]): 
       b.phase = 'flying';
       b.fromId = holder.id;
       b.holderId = null;
-      b.vel = scale(b.aimDir, spec.speed);
+      b.serial++;
+      b.vel = scale(b.aimDir, spec.speed * (1 + b.power * 0.45));
       b.y = spec.y;
       b.dodgedBy = [];
       holder.cooldowns[b.kind] = spec.cooldown;
@@ -317,7 +315,7 @@ function stepBall(state: DodgeBallState, dt: number, events: DodgeBallEvent[]): 
   const dodgeCheckRadius = hitRadius + 0.55;
 
   for (const d of state.dodgers) {
-    if (d.out || d.invuln > 0) continue;
+    if (d.out || d.invuln > 0 || b.dodgedBy.includes(d.id)) continue;
     const dist = distance(b.pos, d.pos);
 
     if (dist <= hitRadius) {
@@ -340,6 +338,22 @@ function stepBall(state: DodgeBallState, dt: number, events: DodgeBallEvent[]): 
         continue;
       }
 
+      if (d.evasion === 'catch' && d.evasionTimer > 0.20 && b.kind === 'high') {
+        const id = state.eliminated.shift();
+        const teammate = state.dodgers.find(other => other.id === id);
+        if (teammate) {
+          const spawn = DODGER_SPAWNS.find(pos => state.dodgers.every(other =>
+            other.out || distance(pos, other.pos) > 1.1))!;
+          Object.assign(teammate, makeDodger(teammate.id, false, spawn), { lives: 1, invuln: INVULN_SECONDS });
+        }
+        events.push({ kind: 'save', revived: !!teammate, pos: { ...d.pos } });
+        b.phase = 'returning';
+        b.targetThrowerId = oppositeThrower(state, b.fromId).id;
+        b.returnTimer = 0.45;
+        b.vel = { x: 0, z: 0 };
+        return;
+      }
+
       // Direct hit!
       d.lives = Math.max(0, d.lives - 1);
       d.invuln = INVULN_SECONDS;
@@ -356,6 +370,12 @@ function stepBall(state: DodgeBallState, dt: number, events: DodgeBallEvent[]): 
 
       if (d.lives <= 0) {
         d.out = true;
+        state.eliminated.push(d.id);
+        const next = state.dodgers.find(other => !other.out);
+        if (d.isPlayer && next) {
+          d.isPlayer = false;
+          next.isPlayer = true;
+        }
         state.eliminations += 1;
         events.push({ kind: 'eliminated', dodgerId: d.id, pos: { ...d.pos } });
       }
@@ -370,7 +390,8 @@ function stepBall(state: DodgeBallState, dt: number, events: DodgeBallEvent[]): 
     }
 
     // Near-miss clean dodge bonus when actively countering a close throw.
-    if (dist <= dodgeCheckRadius && doesEvasionBeatThrow(d.evasion, b.kind) && !b.dodgedBy.includes(d.id)) {
+    if (dist <= dodgeCheckRadius && (b.pos.x - d.pos.x) * b.vel.x + (b.pos.z - d.pos.z) * b.vel.z >= 0
+        && doesEvasionBeatThrow(d.evasion, b.kind) && !b.dodgedBy.includes(d.id)) {
       b.dodgedBy.push(d.id);
       if (d.isPlayer) {
         state.cleanDodges += 1;
@@ -427,26 +448,9 @@ export function stepDodgeBall(
   }
   stepBall(state, dt, events);
 
-  // Check win / lose conditions.
-  if (state.playerRole === 'dodger') {
-    const player = state.dodgers.find((d) => d.isPlayer);
-    if (player && player.out) {
-      state.over = true;
-      state.won = false;
-    } else if (state.timeLeft <= 0) {
-      state.over = true;
-      state.won = true;
-    }
-  } else {
-    const allOut = state.dodgers.every((d) => d.out);
-    if (allOut) {
-      state.over = true;
-      state.won = true;
-    } else if (state.timeLeft <= 0) {
-      state.over = true;
-      state.won = false;
-    }
-  }
+  const allOut = state.dodgers.every(d => d.out);
+  state.over = allOut || state.timeLeft <= 0;
+  state.won = state.over && (state.playerRole === 'thrower' ? allOut : !allOut);
 
   return events;
 }

@@ -34,8 +34,8 @@ export const GAME_CATALOG: Record<GameId, GameInfo> = {
     title: 'Taguan',
     color: 0x9b5de5,
     roles: {
-      standard: { label: 'Hider', blurb: 'Hide while the seeker counts, then race back to base without being caught.' },
-      it: { label: 'Seeker', blurb: 'Count, then find the hider and beat them back to base.' },
+      standard: { label: 'Hider', blurb: 'Hide with two teammates. Two of you must reach base or survive 45 seconds. Only the spotted hider races.' },
+      it: { label: 'Seeker', blurb: 'Get two of three hiders out. Tag them or beat the spotted hider to base. Watch for late clues.' },
     },
   },
   'agawan-base': {
@@ -67,8 +67,8 @@ export const GAME_CATALOG: Record<GameId, GameInfo> = {
     title: 'Dodge Ball',
     color: 0xff6b35,
     roles: {
-      standard: { label: 'Dodger', blurb: 'Classic Batuhang Bola. Duck high throws, jump low skimmers, and dash past fastballs to survive 60s with 3 lives.' },
-      it: { label: 'Thrower', blurb: 'Team up with the opposite thrower using High, Low, and Fastball throws to eliminate all dodgers before time runs out.' },
+      standard: { label: 'Dodger', blurb: 'Start among five dodgers. Catch high balls to revive teammates. Survive 60s, then switch roles. First to two wins!' },
+      it: { label: 'Thrower', blurb: 'Start as one of two throwers. Hold to charge, release to hit all five dodgers before time runs out. Switch roles each round. First to two wins!' },
     },
   },
   'street-boxing': {

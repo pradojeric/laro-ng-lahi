@@ -20,7 +20,7 @@ export interface HiderSkill {
   dashMargin: number;
   /** 0..1: preference for spots by a hedge or crates, where it can crouch. */
   coverPreference: number;
-  /** Whether it sprints to its first spot during the count (loud: it leaves noise rings). */
+  /** Whether it sprints to its first spot during the count. */
   sprintsWhileCounting: boolean;
 }
 
@@ -36,7 +36,7 @@ export function hiderSkillFor(level: number): HiderSkill {
 
 /** Whether a seeker standing at base could see p, given a clear line, by just turning around. */
 const visibleFromBase = (s: TaguanState, p: Vec2): boolean =>
-  distance(p, BASE) <= seekerTuning(s).visionRange + 1 && !segmentBlocked(BASE, p, OBSTACLE_BOXES);
+  distance(p, BASE) <= seekerTuning(s).visionRange + TUNING.baseRadius + 0.25 && !segmentBlocked(BASE, p, OBSTACLE_BOXES);
 
 const pathLength = (from: Vec2, path: readonly Vec2[]): number => {
   let total = 0;
@@ -49,7 +49,7 @@ const pathLength = (from: Vec2, path: readonly Vec2[]): number => {
 };
 
 /**
- * The computer hider, for when the player seeks. During the count it runs to a hiding spot
+ * Each computer hider has its own route. During the count it runs to a hiding spot
  * far enough from base. While seeking it watches the seeker: it stays crouched in cover,
  * slips to a spot out of view when the seeker's cone comes its way, and dashes for base
  * when it can get there first. Once spotted it races for base.
@@ -64,6 +64,8 @@ export class HiderBrain {
     private readonly nav: NavGrid,
     private readonly spots: readonly Vec2[],
     private readonly rng: () => number = Math.random,
+    private readonly index = 0,
+    private readonly reserved: Vec2[] = [],
   ) {}
 
   /** Where it's heading, for tests and debugging. */
@@ -72,12 +74,16 @@ export class HiderBrain {
   }
 
   think(s: TaguanState, dt: number): InputCommand {
-    if (s.phase === 'over') return IDLE_INPUT;
-    const me = s.hider.pos;
+    if (s.phase === 'over' || s.hiders[this.index].outcome || (s.runner && s.runner !== s.hiders[this.index])) return IDLE_INPUT;
+    const me = s.hiders[this.index].pos;
     const skill = hiderSkillFor(s.level);
 
     if (s.phase === 'counting') {
-      if (!this.dest) this.goTo(me, this.pickStartSpot(s, skill));
+      if (!this.dest) {
+        const spot = this.pickStartSpot(s, skill);
+        this.reserved.push(spot);
+        this.goTo(me, spot);
+      }
       return this.follow(me, skill.sprintsWhileCounting);
     }
     if (s.phase === 'racing') {
@@ -95,13 +101,13 @@ export class HiderBrain {
 
   /** Re-reads the seeker: dash for base, slip away from its cone, or keep still. */
   private decide(s: TaguanState, skill: HiderSkill): void {
-    const me = s.hider.pos;
-    if (s.hider.leftBase && this.canBeatToBase(s, skill)) {
+    const me = s.hiders[this.index].pos;
+    if (s.hiders[this.index].leftBase && this.canBeatToBase(s, skill)) {
       this.dash(me);
       return;
     }
     if (this.path.length > 0) return;
-    if (this.inDanger(s, me, skill) && !s.hidden) {
+    if (distance(s.seeker.pos, BASE) > TUNING.baseRadius && this.inDanger(s, me, skill) && !s.hiders[this.index].hidden) {
       const away = this.pickEscapeSpot(s);
       if (away) this.goTo(me, away);
     }
@@ -119,7 +125,7 @@ export class HiderBrain {
   }
 
   private canBeatToBase(s: TaguanState, skill: HiderSkill): boolean {
-    const mine = pathLength(s.hider.pos, this.nav.findPath(s.hider.pos, BASE)) / RUN_SPEED;
+    const mine = pathLength(s.hiders[this.index].pos, this.nav.findPath(s.hiders[this.index].pos, BASE)) / RUN_SPEED;
     const seeker = distance(s.seeker.pos, BASE) / seekerTuning(s).seekerRaceSpeed;
     return mine + skill.dashMargin < seeker;
   }
@@ -127,8 +133,10 @@ export class HiderBrain {
   /** A spot far enough from base and reachable before the count ends; cover-loving at higher levels. */
   private pickStartSpot(s: TaguanState, skill: HiderSkill): Vec2 {
     const far = this.spots.filter((p) => distance(p, BASE) >= MIN_SPOT_DISTANCE && !visibleFromBase(s, p));
-    const reachable = far.filter((p) => distance(s.hider.pos, p) / RUN_SPEED < s.countLeft - 0.5);
-    const pool = reachable.length > 0 ? reachable : far;
+    const reachable = far.filter((p) => distance(s.hiders[this.index].pos, p) / RUN_SPEED < s.countLeft - 0.5);
+    const candidates = reachable.length > 0 ? reachable : far;
+    const spread = candidates.filter(p => this.reserved.every(q => distance(p, q) >= 4));
+    const pool = spread.length ? spread : candidates.filter(p => !this.reserved.includes(p));
     const covered = pool.filter((p) => inCover(p));
     const choices = covered.length > 0 && this.rng() < skill.coverPreference ? covered : pool;
     return choices[Math.floor(this.rng() * choices.length)] ?? { x: MIN_SPOT_DISTANCE, z: MIN_SPOT_DISTANCE };
@@ -136,7 +144,7 @@ export class HiderBrain {
 
   /** The nearest spot the seeker can't see from where it stands, and not toward it. */
   private pickEscapeSpot(s: TaguanState): Vec2 | null {
-    const me = s.hider.pos;
+    const me = s.hiders[this.index].pos;
     const seekerDist = distance(me, s.seeker.pos);
     let best: Vec2 | null = null;
     for (const p of this.spots) {

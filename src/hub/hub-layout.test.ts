@@ -5,24 +5,24 @@ import {
   HUB_BOUNDS,
   HUB_COLLIDERS,
   HUB_NPCS,
-  HUB_PADS,
+  HUB_GAMES,
   HUB_SPAWN,
   zoneAt,
 } from './hub-layout';
 
 describe('hub-layout', () => {
-  it('places every catalog game pad inside bounds and clear of colliders', () => {
+  it('places every catalog game group inside bounds and clear of colliders', () => {
     const catalogIds = Object.keys(GAME_CATALOG).sort();
-    const padIds = HUB_PADS.map((p) => p.id).sort();
-    expect(padIds).toEqual(catalogIds);
+    const groupIds = HUB_GAMES.map((p) => p.id).sort();
+    expect(groupIds).toEqual(catalogIds);
 
-    for (const pad of HUB_PADS) {
-      expect(Math.abs(pad.pos.x)).toBeLessThan(HUB_BOUNDS - 1.5);
-      expect(Math.abs(pad.pos.z)).toBeLessThan(HUB_BOUNDS - 1.5);
-      // A player standing anywhere near the pad center should not be pushed by a collider.
-      const solved = resolveCircle(pad.pos, 1.35, HUB_COLLIDERS);
-      expect(solved.x).toBeCloseTo(pad.pos.x, 3);
-      expect(solved.z).toBeCloseTo(pad.pos.z, 3);
+    for (const group of HUB_GAMES) {
+      expect(Math.abs(group.pos.x)).toBeLessThan(HUB_BOUNDS - 1.5);
+      expect(Math.abs(group.pos.z)).toBeLessThan(HUB_BOUNDS - 1.5);
+      // A player standing anywhere near the group center should not be pushed by a collider.
+      const solved = resolveCircle(group.pos, 1.35, HUB_COLLIDERS);
+      expect(solved.x).toBeCloseTo(group.pos.x, 3);
+      expect(solved.z).toBeCloseTo(group.pos.z, 3);
     }
   });
 

@@ -972,6 +972,17 @@ export class CharacterRig {
     }
   }
 
+  wavePose(time: number): void {
+    this.arms[0].rotation.set(-0.35, 0, -2.24 + 0.36 * Math.sin(time * 13));
+  }
+
+  /** Apply a foot flick after the normal walking pose. */
+  kickPose(strength: number): void {
+    this.legs[0].rotation.x -= 1.32 * strength;
+    this.legs[0].rotation.z += 0.38 * strength;
+    this.torsoGroup.rotation.x -= 0.22 * strength;
+  }
+
   /** World-space shoulder position of arm `index` (0 = the -x side, 1 = the +x side). */
   shoulderWorldPosition(index: 0 | 1, out: THREE.Vector3): THREE.Vector3 {
     return this.arms[index].getWorldPosition(out);

@@ -18,6 +18,9 @@ export const DIAMOND = {
   baseSpacing: 10,
   /** Outfield home-run fence radius from home plate (meters). */
   fenceRadius: 22,
+  /** Center height and thickness of the yellow top rail, in meters. */
+  railHeight: 1.25,
+  railThickness: 0.09,
   /** Mid-outfield visual marker arc (meters). */
   midMarkerRadius: 15,
   /** Outer boundary for deep HR balls / overthrows (meters). */

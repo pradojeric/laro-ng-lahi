@@ -24,8 +24,10 @@ import {
   stepDerby,
   type DerbyState,
 } from './derby';
+import { derbyGoal, matchGoal } from './guidance';
 import { SipaBallView } from './view';
 import {
+  derbyToastFor,
   playDerbyFeedback,
   playMatchFeedback,
 } from './feedback';
@@ -67,7 +69,6 @@ function matchHelpFor(state: SipaBallState): string {
 
 function matchStatusLines(state: SipaBallState): string[] {
   const stars = starLine(matchStars(state));
-  const playerBatting = battingTeam(state) === 'player';
   const inningTag = state.inning > TOTAL_INNINGS
     ? `Extra Inning ${state.inning}`
     : `Inning ${state.inning}/${TOTAL_INNINGS}`;
@@ -75,32 +76,12 @@ function matchStatusLines(state: SipaBallState): string[] {
   const [b1, b2, b3] = occupiedBases(state);
   const bases = `Bases: [1B${b1 ? '●' : '○'} 2B${b2 ? '●' : '○'} 3B${b3 ? '●' : '○'}]`;
 
-  let goal: string;
-  if (state.phase === 'sideChange') {
-    goal = 'Palit-Taya! Switching sides...';
-  } else if (state.phase === 'dead') {
-    goal = playerBatting ? 'Play settled — next kicker up...' : 'Play settled — back to the mound...';
-  } else if (playerBatting) {
-    goal = state.phase === 'live'
-      ? 'Run bases! Release WASD on a base or press E to hold.'
-      : 'Time your kick on the green ring!';
-  } else if (state.phase === 'live') {
-    const holder = state.fielders.find((f) => f.id === state.controlledId && f.hasBall);
-    goal = holder
-      ? 'Aim & throw to a base (force-out) or at a runner (Tama)!'
-      : 'Field the ball! Press E to switch fielder.';
-  } else if (state.phase === 'pitch') {
-    goal = 'Pitch rolling toward home plate...';
-  } else {
-    goal = state.pitchCharging ? 'Release to roll pitch!' : 'Aim lane & hold Space/Click to pitch!';
-  }
-
   return [
     `You ${state.playerRuns} - ${state.rivalRuns} Rival  ${stars}`,
     `${inningTag} · ${halfLabel}`,
     `Outs: ${dots(state.outs, OUTS_PER_HALF)} · Strikes: ${dots(state.strikes, 3)}`,
     bases,
-    goal,
+    matchGoal(state),
   ];
 }
 
@@ -193,16 +174,11 @@ function createFiveVFiveMatch(ctx: SceneContext): GameScene {
 function derbyStatusLines(state: DerbyState): string[] {
   const stars = starLine(derbyStars(state));
   const mult = derbyMultiplier(state.streak);
-  const prompt = state.isGoldenPitch
-    ? 'Bolang Ginto! 2x points — blast it past 22m!'
-    : state.phase === 'flight'
-      ? 'Watch it fly...'
-      : 'Kick on green to launch past the 22m fence!';
   return [
     `Score: ${state.score}  ${stars}`,
     `Home Runs: ${state.homeRuns} · Streak: ${state.streak} (x${mult})`,
     `Outs Left: ${state.outsLeft} / ${DERBY_MAX_OUTS} · Strikes: ${dots(state.strikes, 3)}`,
-    prompt,
+    derbyGoal(state),
   ];
 }
 
@@ -234,19 +210,25 @@ function createKickDerby(ctx: SceneContext): GameScene {
     viewSize: PLATE_VIEW_SIZE,
     tune: 'game',
     fixedUpdate(dt, input) {
+      let finalOut: string | null = null;
       for (const e of stepDerby(state, input, dt)) {
+        if (state.over && (e.kind === 'strike' || e.kind === 'out')) {
+          finalOut = derbyToastFor(e) ?? finalOut;
+        }
         playDerbyFeedback(ctx, view, state, e);
       }
 
       if (state.over && !finished) {
         finished = true;
+        const result = derbyResultFor(state);
+        if (finalOut) result.lines.unshift(finalOut);
         ctx.finishGame({
           gameId: 'sipa-ball',
           role: 'it',
           won: state.won,
           score: state.score,
           stars: derbyStars(state),
-          ...derbyResultFor(state),
+          ...result,
         });
       }
     },

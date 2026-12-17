@@ -26,15 +26,16 @@ export const NORTH_THROWER_ID = 'north-thrower';
 
 export type DodgeBallRole = 'dodger' | 'thrower';
 export type ThrowKind = 'high' | 'low' | 'fast';
-export type EvasionKind = 'none' | 'duck' | 'jump' | 'dash';
-export type ActionSlot = 'slot1' | 'slot2' | 'slot3';
+export type EvasionKind = 'none' | 'duck' | 'jump' | 'dash' | 'catch';
+export type ActionSlot = 'slot1' | 'slot2' | 'slot3' | 'slot4';
 
 export interface DodgeBallInput extends InputCommand {
-  /** One-shot trigger for one of the 3 action buttons (Duck/Jump/Dash or High/Low/Fastball). */
+  charge?: number;
   trigger?: ActionSlot | null;
 }
 
 export const EVASION_SPEC = {
+  catch: { duration: 0.42, cooldown: 1.5 },
   duck: { duration: 0.5, cooldown: 0.85, speedMul: 0.55 },
   jump: { duration: 0.52, cooldown: 0.9, maxHeight: 1.35 },
   dash: { duration: 0.26, cooldown: 1.35, speed: 13.8 },
@@ -60,7 +61,7 @@ export interface Dodger {
   dashDir: Vec2;
   /** Vertical offset above ground (used during Jump). */
   y: number;
-  cooldowns: { duck: number; jump: number; dash: number };
+  cooldowns: { duck: number; jump: number; catch: number; dash: number };
 }
 
 export interface Thrower {
@@ -73,6 +74,8 @@ export interface Thrower {
 }
 
 export interface BallState {
+  power: number;
+  serial: number;
   phase: 'held' | 'winding' | 'flying' | 'returning';
   holderId: string | null;
   fromId: string | null;
@@ -95,9 +98,11 @@ export type DodgeBallEvent =
   | { kind: 'dodged'; dodgerId: string; move: Exclude<EvasionKind, 'none'>; throwKind: ThrowKind; pos: Vec2 }
   | { kind: 'hit'; dodgerId: string; throwerId: string; throwKind: ThrowKind; remainingLives: number; pos: Vec2 }
   | { kind: 'eliminated'; dodgerId: string; pos: Vec2 }
+  | { kind: 'save'; revived: boolean; pos: Vec2 }
   | { kind: 'caught'; throwerId: string; pos: Vec2 };
 
 export interface DodgeBallState {
+  eliminated: string[];
   playerRole: DodgeBallRole;
   timeLeft: number;
   elapsed: number;

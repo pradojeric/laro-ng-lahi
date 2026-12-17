@@ -5,7 +5,7 @@ import {
   MOUND,
   clampToField,
   distFromHome,
-  isOverFence,
+  isFairPoint,
   isPastInfieldBases,
 } from './diamond.js';
 
@@ -247,6 +247,47 @@ export function isLivePegThrow(ball: Readonly<BallState>): boolean {
   return ball.mode === 'thrown' && ball.bounces === 0 && length(ball.vel) >= BALL.minPegSpeed;
 }
 
+/** Only an untouched fair fly can leave the yard. Check its bottom at the crossing,
+ * before ground contact or the end of a fast step can change the result. */
+function resolveKickBoundary(ball: BallState, previous: Vec2, previousY: number): boolean {
+  if (ball.clearedFence) return false;
+
+  // Keep foul shots reachable without reflecting them back into fair territory before landing.
+  for (const axis of ['x', 'z'] as const) {
+    if (ball.pos[axis] > DIAMOND.foulMargin - BALL.radius) {
+      ball.pos[axis] = DIAMOND.foulMargin - BALL.radius;
+      const remaining = predictLanding(ball.pos, ball.y, ball.vel, ball.vy).time;
+      const maxReturnSpeed = ball.pos[axis] / (remaining + 0.1);
+      ball.vel[axis] = -Math.min(Math.abs(ball.vel[axis]) * 0.35, maxReturnSpeed);
+    }
+  }
+
+  const radius = distFromHome(ball.pos);
+  if (radius < DIAMOND.fenceRadius) return false;
+  const before = distFromHome(previous);
+  const fraction = before < DIAMOND.fenceRadius
+    ? (DIAMOND.fenceRadius - before) / (radius - before) : 0;
+  const bottom = previousY + (ball.y - previousY) * fraction - BALL.radius;
+  const railTop = DIAMOND.railHeight + DIAMOND.railThickness / 2;
+  const fair = isFairPoint(ball.pos);
+  if (ball.bounces === 0 && bottom > railTop && fair) {
+    ball.clearedFence = true;
+    return true;
+  }
+
+  const normal = scale(ball.pos, 1 / radius);
+  ball.pos = scale(normal, DIAMOND.fenceRadius - BALL.radius);
+  const outward = ball.vel.x * normal.x + ball.vel.z * normal.z;
+  if (outward > 0) {
+    // Beyond the foul poles, send the ball back along its path instead of across the line.
+    ball.vel = fair
+      ? add(ball.vel, scale(normal, -(1 + BALL.restitution) * outward))
+      : scale(ball.vel, -0.35);
+    ball.squash = 0.7;
+  }
+  return false;
+}
+
 /** Advances the rubber ball simulation by dt seconds. */
 export function stepBall(ball: BallState, dt: number): BallStepResult {
   ball.squash = Math.max(0, ball.squash - dt * 4.5);
@@ -275,20 +316,19 @@ export function stepBall(ball: BallState, dt: number): BallStepResult {
     return { bounced, crossedFenceAir, stopped };
   }
 
-  // Kicked or thrown 3D physics
+  const previous = ball.pos;
+  const previousY = ball.y;
   const airborne = ball.y > BALL.radius + 1e-4 || ball.vy !== 0;
+  const drag = airborne ? BALL.airDrag : BALL.groundFriction;
+  ball.vel = scale(ball.vel, Math.exp(-drag * dt));
+  ball.pos = add(ball.pos, scale(ball.vel, dt));
   if (airborne) {
-    const airDamp = Math.exp(-BALL.airDrag * dt);
-    ball.vel = scale(ball.vel, airDamp);
     ball.vy -= BALL.gravity * dt;
-    ball.pos = add(ball.pos, scale(ball.vel, dt));
     ball.y += ball.vy * dt;
+  }
+  if (ball.mode === 'kicked') crossedFenceAir = resolveKickBoundary(ball, previous, previousY);
 
-    if (ball.mode === 'kicked' && ball.bounces === 0 && !ball.clearedFence && isOverFence(ball.pos)) {
-      ball.clearedFence = true;
-      crossedFenceAir = true;
-    }
-
+  if (airborne) {
     if (ball.y <= BALL.radius) {
       ball.y = BALL.radius;
       ball.bounces += 1;
@@ -303,9 +343,6 @@ export function stepBall(ball: BallState, dt: number): BallStepResult {
       }
     }
   } else {
-    const groundDamp = Math.exp(-BALL.groundFriction * dt);
-    ball.vel = scale(ball.vel, groundDamp);
-    ball.pos = add(ball.pos, scale(ball.vel, dt));
     ball.y = BALL.radius;
     if (length(ball.vel) < BALL.stopSpeed) {
       ball.vel = { x: 0, z: 0 };

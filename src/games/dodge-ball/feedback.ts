@@ -1,6 +1,6 @@
 import type { SceneContext } from '../../core/scene-manager';
 import {
-  PLAYER_DODGER_ID,
+
   SOUTH_THROWER_ID,
   type DodgeBallEvent,
   type DodgeBallState,
@@ -19,6 +19,7 @@ export function playDodgeBallFeedback(
   view: DodgeBallView,
   state: DodgeBallState,
   e: DodgeBallEvent,
+  controlledId?: string,
 ): void {
   const isDodgerRole = state.playerRole === 'dodger';
 
@@ -26,7 +27,7 @@ export function playDodgeBallFeedback(
     case 'evade': {
       const d = state.dodgers.find((x) => x.id === e.dodgerId);
       view.onEvade(e.dodgerId, e.move, e.pos, d?.dashDir ?? { x: 1, z: 0 });
-      if (e.dodgerId === PLAYER_DODGER_ID) {
+      if (e.dodgerId === controlledId) {
         ctx.audio.play('whoosh', 0.65);
       }
       break;
@@ -45,7 +46,7 @@ export function playDodgeBallFeedback(
     }
     case 'dodged': {
       view.onDodged(e.pos, e.throwKind);
-      if (e.dodgerId === PLAYER_DODGER_ID) {
+      if (e.dodgerId === controlledId) {
         ctx.audio.play('point', 0.85);
         ctx.hud.bump();
         ctx.hud.flash('gold');
@@ -56,14 +57,14 @@ export function playDodgeBallFeedback(
     }
     case 'hit': {
       view.onHit(e.dodgerId, e.pos);
-      const playerHit = e.dodgerId === PLAYER_DODGER_ID;
+      const playerHit = e.dodgerId === controlledId;
       const playerScored = !isDodgerRole;
       ctx.audio.play('tag', playerHit || playerScored ? 1 : 0.55);
       ctx.fx.shake(playerHit ? 0.55 : playerScored ? 0.38 : 0.15);
       if (playerHit) {
         ctx.fx.hitStop(0.14);
         ctx.hud.flash('danger');
-        ctx.hud.toast(e.remainingLives > 0 ? `Tama! ${e.remainingLives} ${e.remainingLives === 1 ? 'life' : 'lives'} left!` : 'Out! No lives left!');
+        ctx.hud.toast(e.remainingLives > 0 ? `Tama! ${e.remainingLives} ${e.remainingLives === 1 ? 'life' : 'lives'} left!` : 'Out! Follow the gold ring');
       } else if (playerScored) {
         ctx.fx.hitStop(0.08);
         ctx.audio.play('point', 0.8);
@@ -77,6 +78,11 @@ export function playDodgeBallFeedback(
       view.onEliminated(e.dodgerId, e.pos);
       break;
     }
+    case 'save':
+      ctx.audio.play('pickup', 0.85);
+      ctx.hud.toast(e.revived ? 'Salò! Teammate back in!' : 'Salò! High ball caught!');
+      view.onDodged(e.pos, 'high');
+      break;
     case 'caught': {
       if (!isDodgerRole && e.throwerId === SOUTH_THROWER_ID) {
         ctx.audio.play('pickup', 0.65);

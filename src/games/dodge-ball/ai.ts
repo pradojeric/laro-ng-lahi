@@ -5,7 +5,6 @@ import {
   type ActionSlot,
   type DodgeBallInput,
   type DodgeBallState,
-  type Dodger,
   type ThrowKind,
 } from './types';
 
@@ -36,9 +35,9 @@ function counterSlotFor(kind: ThrowKind): ActionSlot {
 /** AI controller for a baseline thrower (both baselines in Dodger mode, north partner in Thrower mode). */
 export class ThrowerBrain {
   private holdTimer = 0.7;
-  private throwIndex = 0;
+  private targetId = '';
 
-  constructor(public readonly id: string) {}
+  constructor(public readonly id: string, private level = 1, private random = Math.random) {}
 
   think(state: DodgeBallState, dt: number): DodgeBallInput {
     const out = emptyInput();
@@ -48,12 +47,12 @@ export class ThrowerBrain {
     const alive = state.dodgers.filter((d) => !d.out);
     if (alive.length === 0) return out;
 
-    // Pick a target dodger (prefer the player slightly in Dodger mode so the action stays engaging).
-    const player = alive.find((d) => d.isPlayer);
-    const target: Dodger =
-      player && (this.throwIndex % 3 !== 2 || alive.length === 1)
-        ? player
-        : alive[this.throwIndex % alive.length];
+    let target = alive.find(d => d.id === this.targetId);
+    if (!target) {
+      const player = alive.find(d => d.isPlayer);
+      target = player && this.random() < 0.45 ? player : alive[Math.floor(this.random() * alive.length)];
+      this.targetId = target.id;
+    }
 
     // Track horizontally toward the incoming ball or target dodger.
     let desiredX = target.pos.x;
@@ -73,19 +72,16 @@ export class ThrowerBrain {
     if (state.ball.phase === 'held' && state.ball.holderId === this.id) {
       this.holdTimer -= dt;
       if (this.holdTimer <= 0) {
-        const pattern: ThrowKind[] = ['high', 'low', 'fast', 'low', 'high'];
-        let chosen = pattern[this.throwIndex % pattern.length];
+        const difficulty = state.playerRole === 'thrower' ? 1 : this.level;
+        const error = [1.35, 0.4, 0.08][difficulty];
+        out.aim.x += (this.random() * 2 - 1) * error;
+        let chosen: ThrowKind = this.random() < 0.35 ? 'fast' : this.random() < 0.5 ? 'high' : 'low';
         if (chosen === 'fast' && me.cooldowns.fast > 0) chosen = 'high';
+        out.charge = [0, 0.38, 0.55][difficulty];
         out.trigger = throwKindToSlot(chosen);
-        this.throwIndex += 1;
-
-        // Slightly faster pace as the 60s round progresses.
-        const pace = Math.max(0.45, 0.95 - state.elapsed * 0.007);
-        this.holdTimer = pace;
+        this.targetId = '';
+        this.holdTimer = [0.65, 0.16, 0.14][difficulty] + this.random() * 0.14;
       }
-    } else {
-      // Reset brief pause so thrower doesn't fire on the exact frame they catch the ball.
-      this.holdTimer = Math.max(this.holdTimer, state.playerRole === 'dodger' ? 0.55 : 0.72);
     }
 
     return out;
@@ -97,11 +93,13 @@ export class DodgerBrain {
   private wanderTimer = 0;
   private wanderTarget: Vec2;
   private reactedThrowId = -1;
-  private reactionCount = 0;
+
 
   constructor(
     public readonly id: string,
     private readonly seed: number,
+    private level = 1,
+    private random = Math.random,
   ) {
     this.wanderTarget = { x: (seed - 1) * 2.4, z: (seed % 2 === 0 ? -1.4 : 1.4) };
   }
@@ -122,25 +120,14 @@ export class DodgerBrain {
         const closestPt = { x: b.pos.x + velDir.x * along, z: b.pos.z + velDir.z * along };
         const perpDist = distance(me.pos, closestPt);
         if (perpDist < 1.35) {
-          // Sidestep perpendicular to the ball trajectory.
-          const sideSign = (me.pos.x - closestPt.x) >= 0 ? 1 : -1;
-          const perp = normalize({ x: -velDir.z * sideSign, z: velDir.x * sideSign });
-          out.move = perp;
-
-          // Attempt an evasion move when the ball gets close (imperfect accuracy in Thrower mode so the player can score!).
-          const triggerDist = b.kind === 'fast' ? 4.4 : 3.4;
-          const throwKey = Math.round(state.elapsed * 2) + (b.fromId === 'south-thrower' ? 1000 : 0);
-          if (along < triggerDist && this.reactedThrowId !== throwKey) {
-            this.reactedThrowId = throwKey;
-            this.reactionCount += 1;
-            const smart = state.playerRole === 'dodger'
-              ? (this.reactionCount + this.seed) % 3 !== 0
-              : (this.reactionCount + this.seed) % 4 === 0; // Fairly hittable in Thrower mode
-            if (smart) {
-              out.trigger = counterSlotFor(b.kind);
-            } else if ((this.reactionCount + this.seed) % 2 === 0) {
-              // Occasionally picks the wrong evasion (e.g. ducks a low throw) for fun visual variety!
-              out.trigger = b.kind === 'high' ? 'slot2' : 'slot1';
+          const opponent = state.playerRole === 'thrower';
+          const level = opponent ? this.level : 2 - this.level;
+          const accuracy = opponent ? [0.08, 0.22, 0.38][level] : [0.16, 0.22, 0.38][level];
+          const arrival = (along - 0.84) / length(b.vel);
+          if (arrival < [0.08, 0.13, 0.18][level] && this.reactedThrowId !== b.serial) {
+            this.reactedThrowId = b.serial;
+            if (this.random() < accuracy) {
+              out.trigger = b.kind === 'high' && this.random() < 0.45 ? 'slot4' : counterSlotFor(b.kind);
             }
           }
           return out;

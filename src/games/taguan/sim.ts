@@ -75,10 +75,10 @@ export const HIDER_ID = 'hider';
 export const SEEKER_ID = 'seeker';
 
 export type TaguanPhase = 'counting' | 'seeking' | 'racing' | 'over';
-/** The hider wins a round by saved or survived, the seeker by caught or pung. */
-export type TaguanOutcome = 'saved' | 'survived' | 'caught' | 'pung';
+/** A save after spotting is recorded separately from an unopposed return. */
+export type TaguanOutcome = 'saved' | 'outran' | 'survived' | 'caught' | 'pung';
 export type TaguanRole = 'hider' | 'seeker';
-export type TaguanEvent = 'seekStart' | 'spotted' | 'roundWon' | 'over';
+export type TaguanEvent = 'seekStart' | 'spotted' | 'point' | 'clue' | 'roundWon' | 'over';
 
 export interface Seeker {
   pos: Vec2;
@@ -86,67 +86,55 @@ export interface Seeker {
   facing: number;
 }
 
+export interface Hider {
+  id: string;
+  pos: Vec2;
+  leftBase: boolean;
+  outcome: TaguanOutcome | null;
+  stamina: Stamina;
+  sprinting: boolean;
+  crouching: boolean;
+  hidden: boolean;
+  noise: { pos: Vec2; radius: number };
+}
+
 export interface TaguanState {
   playerRole: TaguanRole;
   phase: TaguanPhase;
   countLeft: number;
   seekLeft: number;
-  hider: { pos: Vec2; leftBase: boolean };
+  hiders: Hider[];
   seeker: Seeker;
-  /** Outcome of the last finished round. */
+  runner: Hider | null;
+  clue: { angle: number; remaining: number } | null;
+  lastHinted: number;
   outcome: TaguanOutcome | null;
-  /** Rounds the player has won this run. Winning a round starts the next; losing one ends the run. */
+  lastRound: { safe: number; out: number; personal: TaguanOutcome | null } | null;
   rounds: number;
-  /** Difficulty; rises with each round won. As seeker it sharpens the hider AI, not the player. */
   level: number;
-  stamina: Stamina;
-  sprinting: boolean;
-  /** Holding crouch while standing still. */
-  crouching: boolean;
-  /** Crouching still in cover: only visible up close. */
-  hidden: boolean;
-  /** Last loud sound the hider made; radius fades to 0. */
-  noise: { pos: Vec2; radius: number };
 }
 
-const HIDER_START: Readonly<Vec2> = { x: 0, z: 1.4 };
-const SEEKER_START: Readonly<Vec2> = { x: 0, z: -0.9 };
+export const HIDER_IDS = [HIDER_ID, 'hider2', 'hider3'] as const;
+
+function newRound(countLeft: number) {
+  return {
+    phase: 'counting' as const, countLeft, seekLeft: TUNING.seekTime,
+    seeker: { pos: { x: 0, z: -0.9 }, facing: 0 },
+    runner: null, clue: null, lastHinted: -1,
+    hiders: HIDER_IDS.map((id, i): Hider => ({
+      id, pos: { x: [0, -1, 1][i], z: 1.4 }, leftBase: false, outcome: null,
+      stamina: createStamina(), sprinting: false, crouching: false, hidden: false,
+      noise: { pos: { ...BASE }, radius: 0 },
+    })),
+  };
+}
 
 export function createTaguanState(playerRole: TaguanRole = 'hider'): TaguanState {
-  const s: TaguanState = {
-    playerRole,
-    phase: 'counting',
-    countLeft: 0,
-    seekLeft: 0,
-    hider: { pos: { ...HIDER_START }, leftBase: false },
-    seeker: { pos: { ...SEEKER_START }, facing: 0 },
-    outcome: null,
-    rounds: 0,
-    level: 0,
-    stamina: createStamina(),
-    sprinting: false,
-    crouching: false,
-    hidden: false,
-    noise: { pos: { ...HIDER_START }, radius: 0 },
-  };
-  startRound(s);
-  return s;
-}
-
-/** Puts everyone back at base and starts the count for the current level. */
-function startRound(s: TaguanState): void {
-  s.phase = 'counting';
-  s.countLeft = seekerTuning(s).countTime;
-  s.seekLeft = TUNING.seekTime;
-  s.hider = { pos: { ...HIDER_START }, leftBase: false };
-  s.seeker = { pos: { ...SEEKER_START }, facing: 0 };
-  s.stamina = createStamina();
-  s.noise = { pos: { ...HIDER_START }, radius: 0 };
+  return { playerRole, rounds: 0, level: 0, outcome: null, lastRound: null, ...newRound(TUNING.countTime) };
 }
 
 export const taguanStars = (s: TaguanState) => starsFor(s.rounds, STAR_THRESHOLDS);
 
-/** The seeker's speeds, vision and count for this round. */
 export function seekerTuning(s: TaguanState): LevelTuning {
   return s.playerRole === 'seeker'
     ? { ...tuningFor(SEEKER_ROLE_LEVEL), countTime: TUNING.countTime }
@@ -175,98 +163,163 @@ function moveAgent(pos: Vec2, cmd: InputCommand | undefined, speed: number, dt: 
 }
 
 /** Moves the hider and updates sprint, crouch and noise. */
-function moveHider(s: TaguanState, cmd: InputCommand | undefined, dt: number): void {
+function moveHider(s: Hider, cmd: InputCommand | undefined, dt: number): void {
   const moving = !!cmd && length(cmd.move) > 0.1;
   s.sprinting = stepStamina(s.stamina, !!cmd?.sprint, moving, dt);
   s.crouching = !!cmd?.action && !moving;
-  s.hidden = s.crouching && inCover(s.hider.pos);
+  s.hidden = s.crouching && inCover(s.pos);
   const speed = TUNING.hiderSpeed * (s.sprinting ? TUNING.sprintMultiplier : 1);
-  s.hider.pos = moveAgent(s.hider.pos, cmd, speed, dt);
+  s.pos = moveAgent(s.pos, cmd, speed, dt);
   if (s.sprinting) {
-    s.noise = { pos: { ...s.hider.pos }, radius: TUNING.sprintNoiseRadius };
+    s.noise = { pos: { ...s.pos }, radius: TUNING.sprintNoiseRadius };
   } else {
     s.noise.radius = Math.max(0, s.noise.radius - TUNING.noiseFade * dt);
   }
 }
 
 /** What the seeker can see this tick: the level's vision, cut short if the hider is crouched in cover. */
-export function visionFor(s: TaguanState): Pick<LevelTuning, 'visionRange' | 'visionHalfAngle'> {
+export function visionFor(s: TaguanState, hider: Hider): Pick<LevelTuning, 'visionRange' | 'visionHalfAngle'> {
   const tune = seekerTuning(s);
-  if (!s.hidden) return tune;
+  if (!hider.hidden) return tune;
   return { visionHalfAngle: tune.visionHalfAngle, visionRange: Math.min(tune.visionRange, tune.crouchVisibleRange) };
 }
 
-function endRun(s: TaguanState, outcome: TaguanOutcome, events: TaguanEvent[]): void {
-  s.phase = 'over';
-  s.outcome = outcome;
-  events.push('over');
+export function score(s: TaguanState) {
+  let safe = 0, out = 0;
+  for (const h of s.hiders) {
+    if (h.outcome === 'saved' || h.outcome === 'outran' || h.outcome === 'survived') safe++;
+    else if (h.outcome) out++;
+  }
+  return { safe, out };
 }
 
-function winRound(s: TaguanState, outcome: TaguanOutcome, events: TaguanEvent[]): void {
-  s.outcome = outcome;
-  s.rounds += 1;
-  s.level = Math.min(MAX_LEVEL, s.level + 1);
-  startRound(s);
-  events.push('roundWon');
+export function audibleNoise(s: TaguanState) {
+  if (s.phase !== 'seeking') return null;
+  const hearing = seekerTuning(s).hearing;
+  let best = 0;
+  let heard: Vec2 | null = null;
+  for (const h of s.hiders) {
+    if (h.outcome || !h.noise.radius) continue;
+    const strength = h.noise.radius * hearing - distance(s.seeker.pos, h.noise.pos);
+    if (strength >= best) {
+      best = strength;
+      heard = h.noise.pos;
+    }
+  }
+  return heard;
 }
 
-const HIDER_WINS: ReadonlySet<TaguanOutcome> = new Set(['saved', 'survived']);
-
-/** Ends the round: the player winning it starts the next round, losing it ends the run. */
-function endRound(s: TaguanState, outcome: TaguanOutcome, events: TaguanEvent[]): void {
-  const playerWon = HIDER_WINS.has(outcome) === (s.playerRole === 'hider');
-  if (playerWon) winRound(s, outcome, events);
-  else endRun(s, outcome, events);
+function giveClue(s: TaguanState): void {
+  for (let offset = 1; offset <= s.hiders.length; offset++) {
+    const i = (s.lastHinted + offset) % s.hiders.length;
+    const h = s.hiders[i];
+    if (h.outcome) continue;
+    const sector = Math.PI / 4;
+    const angle = Math.round(angleOf(sub(h.pos, s.seeker.pos)) / sector) * sector;
+    s.clue = { angle, remaining: 2.5 };
+    s.lastHinted = i;
+    return;
+  }
 }
 
-/** Advances the run by dt. Mutates state; returns what happened this tick. */
+function moveSeeker(s: TaguanState, cmd: InputCommand | undefined, dt: number): void {
+  const tune = seekerTuning(s);
+  const speed = s.runner ? tune.seekerRaceSpeed : tune.seekerSpeed;
+  s.seeker.pos = moveAgent(s.seeker.pos, cmd, speed, dt);
+  if (cmd?.aim && distance(cmd.aim, s.seeker.pos) > 1e-6) {
+    s.seeker.facing = angleOf(sub(cmd.aim, s.seeker.pos));
+  } else if (cmd && length(cmd.move) > 1e-6) s.seeker.facing = angleOf(cmd.move);
+}
+
 export function stepTaguan(
-  s: TaguanState,
-  inputs: Readonly<Record<string, InputCommand>>,
-  dt: number,
+  s: TaguanState, inputs: Readonly<Record<string, InputCommand>>, dt: number,
 ): TaguanEvent[] {
   const events: TaguanEvent[] = [];
   if (s.phase === 'over') return events;
-
-  moveHider(s, inputs[HIDER_ID], dt);
-  const farFromBase = distance(s.hider.pos, BASE) > TUNING.leaveDistance;
-
+  const active = s.runner ? [s.runner] : s.hiders.filter(h => !h.outcome);
+  for (const h of active) {
+    moveHider(h, inputs[h.id], dt);
+    if (s.phase !== 'counting' && distance(h.pos, BASE) > TUNING.leaveDistance) h.leftBase = true;
+  }
   if (s.phase === 'counting') {
     s.countLeft = Math.max(0, s.countLeft - dt);
-    if (s.countLeft === 0) {
+    if (!s.countLeft) {
       s.phase = 'seeking';
-      // Only where the hider is when the count ends matters: walking out and back during the count
-      // must not arm an instant save.
-      s.hider.leftBase = farFromBase;
+      for (const h of active) {
+        h.leftBase = distance(h.pos, BASE) > TUNING.leaveDistance;
+        h.noise.radius = 0;
+      }
       events.push('seekStart');
     }
     return events;
   }
-  if (farFromBase) s.hider.leftBase = true;
 
-  const tune = seekerTuning(s);
-  const cmd = inputs[SEEKER_ID];
-  const speed = s.phase === 'racing' ? tune.seekerRaceSpeed : tune.seekerSpeed;
-  s.seeker.pos = moveAgent(s.seeker.pos, cmd, speed, dt);
-  if (cmd?.aim && distance(cmd.aim, s.seeker.pos) > 1e-6) {
-    s.seeker.facing = angleOf(sub(cmd.aim, s.seeker.pos));
-  } else if (cmd && length(cmd.move) > 1e-6) {
-    s.seeker.facing = angleOf(cmd.move);
+  moveSeeker(s, inputs[SEEKER_ID], dt);
+  const before = s.seekLeft;
+  if (!s.runner) s.seekLeft = Math.max(0, before - dt);
+  if (s.clue) {
+    s.clue.remaining -= dt;
+    if (s.clue.remaining <= 0) s.clue = null;
   }
 
-  if (s.phase === 'seeking') s.seekLeft = Math.max(0, s.seekLeft - dt);
+  // Return immediately on a majority, before a reset can affect the next round.
+  function resolve(h: Hider, result: TaguanOutcome): boolean {
+    h.outcome = result;
+    s.outcome = result;
+    events.push('point');
+    const { safe, out } = score(s);
+    if (safe < 2 && out < 2) return false;
+    s.lastRound = { safe, out, personal: s.hiders[0].outcome };
+    if ((safe >= 2) === (s.playerRole === 'hider')) {
+      s.rounds++;
+      s.level = Math.min(MAX_LEVEL, s.level + 1);
+      Object.assign(s, newRound(seekerTuning(s).countTime));
+      events.push('roundWon');
+    } else {
+      s.phase = 'over';
+      s.runner = null;
+      events.push('over');
+    }
+    return true;
+  }
 
-  if (distance(s.hider.pos, s.seeker.pos) < TUNING.catchRadius) {
-    endRound(s, 'caught', events);
-  } else if (s.hider.leftBase && distance(s.hider.pos, BASE) < TUNING.baseRadius) {
-    endRound(s, 'saved', events);
-  } else if (s.phase === 'racing' && distance(s.seeker.pos, BASE) < TUNING.baseRadius) {
-    endRound(s, 'pung', events);
-  } else if (s.phase === 'seeking' && canSee(s.seeker, s.hider.pos, OBSTACLE_BOXES, visionFor(s))) {
+  for (const h of active) {
+    if (distance(h.pos, s.seeker.pos) < TUNING.catchRadius && resolve(h, 'caught')) return events;
+  }
+  for (const h of active) {
+    if (!h.outcome && h.leftBase && distance(h.pos, BASE) < TUNING.baseRadius && resolve(h, s.runner ? 'outran' : 'saved')) return events;
+  }
+  if (s.runner) {
+    if (!s.runner.outcome && distance(s.seeker.pos, BASE) < TUNING.baseRadius && resolve(s.runner, 'pung')) return events;
+    if (s.runner.outcome) {
+      s.runner = null;
+      s.phase = 'seeking';
+      // A sighting on the buzzer grants just that race, no extra search tick.
+      if (!s.seekLeft) {
+        for (const h of s.hiders) if (!h.outcome && resolve(h, 'survived')) break;
+      }
+    }
+    return events;
+  }
+
+  let nearest = Infinity;
+  for (const h of active) {
+    if (h.outcome) continue;
+    const d = distance(s.seeker.pos, h.pos);
+    if (d < nearest && canSee(s.seeker, h.pos, OBSTACLE_BOXES, visionFor(s, h))) {
+      nearest = d;
+      s.runner = h;
+    }
+  }
+  if (s.runner) {
     s.phase = 'racing';
+    s.clue = null;
     events.push('spotted');
-  } else if (s.phase === 'seeking' && s.seekLeft === 0) {
-    endRound(s, 'survived', events);
+  } else if (!s.seekLeft) {
+    for (const h of active) if (!h.outcome && resolve(h, 'survived')) break;
+  } else if ([15, 5].some(t => before > t && s.seekLeft <= t)) {
+    giveClue(s);
+    events.push('clue');
   }
   return events;
 }

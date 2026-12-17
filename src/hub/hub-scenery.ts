@@ -13,11 +13,11 @@ import {
 } from '../entities/ambient';
 import {
   boxMesh,
-  createChalkLine,
   createCrates,
   createDrum,
   createGazebo,
   createHouse,
+  createHedge,
   createJeepney,
   createLaundryLine,
   createSariSariStore,
@@ -46,6 +46,7 @@ import {
   HUB_BOUNDS,
   HUB_COLLIDERS,
   HUB_HOUSES,
+  HIDING_SPOTS,
   HUB_PALMS,
   HUB_SIGNPOSTS,
   HUB_TREES,
@@ -89,7 +90,7 @@ function addPath(scene: THREE.Scene, a: Vec2, b: Vec2, width = 1.8, color = 0xe3
   scene.add(path);
 }
 
-function addGroundAndPaths(scene: THREE.Scene, padPositions: Vec2[]): void {
+function addGroundAndPaths(scene: THREE.Scene): void {
   // Main Kalye east-west asphalt street along z = 14 with curbs, dashes, and crosswalk.
   const streetLen = HUB_BOUNDS * 2.6;
   const street = new THREE.Mesh(new THREE.PlaneGeometry(streetLen, 5.2), groundMat('asphalt', 16, 0x56575c));
@@ -115,12 +116,6 @@ function addGroundAndPaths(scene: THREE.Scene, padPositions: Vec2[]): void {
     stripe.position.set(0, 0.018, cz);
     scene.add(stripe);
   }
-  // Subtle chalk Patintero grid around the Patintero pad at (-4, 14).
-  for (const gx of [-6.4, -4, -1.6]) {
-    scene.add(createChalkLine({ x: gx, z: 12.1 }, { x: gx, z: 15.9 }, 0.09, 0xf7f4ea));
-  }
-  scene.add(createChalkLine({ x: -6.4, z: 14 }, { x: -1.6, z: 14 }, 0.09, 0xf7f4ea));
-
   // Main circular Fiesta Plaza with stone texture and curb ring.
   const plaza = new THREE.Mesh(new THREE.CircleGeometry(10.5, 48), groundMat('plaza', 7, 0xd8b98a));
   plaza.rotation.x = -Math.PI / 2;
@@ -179,26 +174,21 @@ function addGroundAndPaths(scene: THREE.Scene, padPositions: Vec2[]): void {
   addPath(scene, { x: 10, z: -5.5 }, { x: 17.5, z: -5.5 }, 1.9);
   addPath(scene, { x: 10, z: 3 }, { x: 22, z: 6 }, 1.6, 0xcab897);
   addPath(scene, { x: 22, z: 6 }, { x: 22, z: 11.2 }, 1.6, 0xcab897);
-
-  // Stone apron ring under each game pad.
-  for (const pos of padPositions) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.32, 1.66, 32),
-      flatMaterial(0xcabaa0, { roughness: 0.92, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(pos.x, 0.022, pos.z);
-    ring.receiveShadow = true;
-    scene.add(ring);
-  }
 }
 
 /** Builds the enlarged Barangay neighborhood diorama across all 5 themed zones. */
-export function buildHubScenery(scene: THREE.Scene, padPositions: Vec2[]): HubSceneryResult {
+export function buildHubScenery(scene: THREE.Scene): HubSceneryResult {
   const props: THREE.Object3D[] = [];
   const banderitas: THREE.Group[] = [];
 
-  addGroundAndPaths(scene, padPositions);
+  addGroundAndPaths(scene);
+
+  for (const spot of HIDING_SPOTS) {
+    const hedge = createHedge(1, 1);
+    hedge.position.set(spot.x, 0, spot.z);
+    scene.add(hedge);
+    props.push(hedge);
+  }
 
   // Central fiesta gazebo landmark.
   const gazebo = createGazebo(2.4);
@@ -347,7 +337,7 @@ export function buildHubScenery(scene: THREE.Scene, padPositions: Vec2[]): HubSc
     [18, -31.2, 0],
     [19.2, -8.2, 0],
     [19.2, -2.8, Math.PI],
-    [25.5, 4.5, -0.4],
+    [27, 5.5, -0.4],
   ] as [number, number, number][]) {
     const bench = createWoodenBench(2.1);
     bench.position.set(bx, 0, bz);
