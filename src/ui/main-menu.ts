@@ -10,6 +10,7 @@ export interface MainMenuDeps {
 }
 
 const PENNANT_COUNT = 9;
+const FEEDBACK_FORM_URL = 'https://forms.gle/53X5HKkAZ7X6uet97';
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -76,6 +77,14 @@ export class MainMenu {
         this.deps.modals.open(item.kind);
       });
     }
+
+    const feedbackLink = el('a', 'menu-btn', nav);
+    feedbackLink.href = FEEDBACK_FORM_URL;
+    feedbackLink.target = '_blank';
+    feedbackLink.rel = 'noopener noreferrer';
+    feedbackLink.textContent = 'Send Feedback ↗';
+    feedbackLink.setAttribute('aria-label', 'Send Feedback (opens in a new tab)');
+    feedbackLink.addEventListener('click', () => this.deps.onButtonClick());
 
     const hint = el('div', 'menu-footer-hint', card);
     hint.textContent = 'WASD / Arrows to move · E to interact · Esc for menu';

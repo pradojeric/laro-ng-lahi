@@ -245,6 +245,11 @@
   transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
 }
 
+a.menu-btn {
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
 .menu-btn:hover {
   background: var(--fiesta-sand);
   transform: translate(-1px, -2px);
