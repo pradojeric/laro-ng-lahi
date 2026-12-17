@@ -12,7 +12,8 @@ export function startLoop(
   let last = performance.now();
 
   const tick = (now: number) => {
-    const frameDt = Math.min(0.25, (now - last) / 1000);
+    // rAF timestamps mark the frame start and can precede the initial performance.now(), giving a negative delta.
+    const frameDt = Math.min(0.25, Math.max(0, (now - last) / 1000));
     last = now;
     accumulator += frameDt;
     while (accumulator >= step) {
